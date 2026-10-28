@@ -10,9 +10,10 @@ import {
   type Enemy,
   type EnemyWorld,
 } from './enemies';
-import { isDawn, nightness, phaseEffectText, phaseHint, phaseOf, phaseTitle, skyColor, strengthFor, type DayPhase } from './daycycle';
+import { isDawn, nightness, phaseHint, phaseOf, skyColor, strengthFor, type DayPhase } from './daycycle';
 import { Hud } from './hud';
 import { TUNING } from './tuning';
+import { isTouchDevice, openTouchEditor, TouchControls } from './touch';
 import { Tutorial } from './tutorial';
 import { BEAM_HALF_THICKNESS, generateLayout, type Arena, type Layout } from './level';
 import { getSeason, planLevel, type EnemyKind, type LevelPlan } from './season';
@@ -39,7 +40,7 @@ import {
   type AbilityId,
   type RunState,
 } from './upgrades';
-import { RENDER_SCALE, setupView, viewHeight, viewWidth } from './view';
+import { RENDER_SCALE, setupView, viewHeight, viewWidth, WORLD_ZOOM } from './view';
 
 type Mode = 'play' | 'choice' | 'exit' | 'dead' | 'pause' | 'ending';
 type KeyName = 'up' | 'down' | 'left' | 'right' | 'up2' | 'down2' | 'left2' | 'right2' | 'fire' | 'roll' | 'crouch' | 'crouch2';
@@ -147,6 +148,13 @@ export class GameScene extends Phaser.Scene {
   private mouseShotQueued = false;
   /** Сценарий обучения — только на уровне 0. */
   private tutorial: Tutorial | null = null;
+  /** Сенсорное управление (только на телефонах и планшетах): джойстик, рывок, присед, автострельба. */
+  private touch: TouchControls | null = null;
+  /**
+   * Камера интерфейса — только на телефоне: мир там увеличен (WORLD_ZOOM), а интерфейс
+   * (всё со scrollFactor 0) остаётся в прежнем масштабе, чтобы меню и баннеры помещались на экран.
+   */
+  private uiCam: Phaser.Cameras.Scene2D.Camera | null = null;
   private levelTime = 0;
   /** Самая высокая точка, до которой игрок поднялся на этом уровне (в пикселях от старта). */
   private levelClimb = 0;
@@ -186,6 +194,7 @@ export class GameScene extends Phaser.Scene {
 
   create(): void {
     setupView(this);
+    this.setupWorldZoom();
     this.resetState();
     const run = this.run;
     this.plan = planLevel(run.season, run.level, run.seed);
@@ -207,11 +216,13 @@ export class GameScene extends Phaser.Scene {
     this.createEffects();
     this.createWorldApi();
     this.setupInput();
+    this.touch = isTouchDevice() ? new TouchControls(this, () => this.togglePause()) : null;
     this.hud = new Hud(this, this.plan.biome.name, run.level);
     if (this.plan.isTutorial) this.startTutorial();
 
-    cam.scrollY = this.plan.length - viewHeight(this);
+    cam.scrollY = this.plan.length - this.worldViewH() + this.cameraDrop();
     cam.fadeIn(450, 20, 10, 30);
+    this.uiCam?.fadeIn(450, 20, 10, 30);
     this.showBanner();
   }
 
@@ -242,7 +253,6 @@ export class GameScene extends Phaser.Scene {
     this.thornsHitAt.clear();
     this.bossStartTime = 0;
     this.heli = null;
-    this.bannerUntil = 0;
     this.tutorial = null;
     this.mouseShotQueued = false;
     this.shooter = null;
@@ -274,7 +284,9 @@ export class GameScene extends Phaser.Scene {
     const b = this.plan.biome;
     const L = this.plan.length;
 
-    this.add.tileSprite(-C.SIDE_EXTRA, 0, C.GAME_WIDTH + C.SIDE_EXTRA * 2, L, biomeKey(b, 'ground'))
+    // На телефоне земля продолжается ниже края уровня — туда может заглянуть камера (см. cameraDrop).
+    const groundH = L + (isTouchDevice() ? C.TOUCH_WORLD_BOTTOM_PAD : 0);
+    this.add.tileSprite(-C.SIDE_EXTRA, 0, C.GAME_WIDTH + C.SIDE_EXTRA * 2, groundH, biomeKey(b, 'ground'))
       .setOrigin(0).setDepth(C.DEPTH.ground).setTileScale(1 / RENDER_SCALE);
 
     for (const d of this.layout.decals) {
@@ -355,9 +367,6 @@ export class GameScene extends Phaser.Scene {
     this.phaseText.setText(phaseHint(phase, dawn));
     if (initial) return;
     sfx.gateOpen();
-    const effect = phaseEffectText(phase);
-    const sub = effect ? `Враги: ${effect}` : 'Враги в обычной силе';
-    this.showPhaseToast(phaseTitle(phase, dawn), sub);
   }
 
   private totalClimb(): number {
@@ -377,7 +386,50 @@ export class GameScene extends Phaser.Scene {
   /** Камера по центру поля; на широком экране видно больше скал по бокам. */
   private fitCamera(): void {
     // Без setBounds: при зуме камеры Phaser считает границы от центра, а у нас начало координат в углу.
-    this.cameras.main.scrollX = (C.GAME_WIDTH - viewWidth(this)) / 2;
+    this.cameras.main.scrollX = this.cameraTargetX();
+  }
+
+  /** Поле уже экрана (телефон с зумом) — камера идёт за героем по горизонтали, иначе стоит по центру. */
+  private cameraTargetX(): number {
+    const w = this.worldViewW();
+    if (w >= C.GAME_WIDTH || !this.player) return (C.GAME_WIDTH - w) / 2;
+    return Phaser.Math.Clamp(this.player.x - w / 2, 0, C.GAME_WIDTH - w);
+  }
+
+  /**
+   * На телефоне камера может опуститься ниже края уровня: тогда герой на старте
+   * (plan.length - 130) стоит на высоте TOUCH_CAMERA_ANCHOR, а не внизу под джойстиком.
+   */
+  private cameraDrop(): number {
+    if (!this.touch) return 0;
+    return Phaser.Math.Clamp(this.worldViewH() * (1 - C.TOUCH_CAMERA_ANCHOR) - 130, 0, C.TOUCH_WORLD_BOTTOM_PAD);
+  }
+
+  /** Видимая часть мира (на телефоне меньше экрана интерфейса в WORLD_ZOOM раз). */
+  private worldViewW(): number {
+    return viewWidth(this) / WORLD_ZOOM;
+  }
+
+  private worldViewH(): number {
+    return viewHeight(this) / WORLD_ZOOM;
+  }
+
+  private setupWorldZoom(): void {
+    this.uiCam = null;
+    if (WORLD_ZOOM === 1) return;
+    this.cameras.main.setZoom(RENDER_SCALE * WORLD_ZOOM);
+    this.uiCam = this.cameras.add(0, 0, this.scale.width, this.scale.height, false, 'ui').setOrigin(0, 0).setZoom(RENDER_SCALE);
+  }
+
+  /** Каждый объект рисует одна камера: интерфейс (scrollFactor 0) — камера интерфейса, остальное — мир. */
+  private assignCameras(): void {
+    const ui = this.uiCam;
+    if (!ui) return;
+    const worldId = this.cameras.main.id;
+    for (const obj of this.children.list) {
+      const screenSpace = (obj as Partial<Phaser.GameObjects.Components.ScrollFactor>).scrollFactorX === 0;
+      obj.cameraFilter = screenSpace ? worldId : ui.id;
+    }
   }
 
   private fitOverlays(): void {
@@ -393,6 +445,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Окно изменило размер: подгоняем камеру и экранные слои. */
   private onResize(): void {
+    this.uiCam?.setSize(this.scale.width, this.scale.height);
     this.fitCamera();
     this.fitOverlays();
     this.lastCullY = Number.NaN;
@@ -424,7 +477,7 @@ export class GameScene extends Phaser.Scene {
 
   private isOnScreen(y: number): boolean {
     const top = this.cameras.main.scrollY - C.CULL_MARGIN;
-    return y > top && y < top + viewHeight(this) + C.CULL_MARGIN * 2;
+    return y > top && y < top + this.worldViewH() + C.CULL_MARGIN * 2;
   }
 
   /**
@@ -457,6 +510,32 @@ export class GameScene extends Phaser.Scene {
       }
     }
     this.buildOuterCliffs(rng);
+    if (isTouchDevice()) this.buildBottomCliffs();
+  }
+
+  /**
+   * Скалы ниже края уровня — только на телефоне, куда опускается камера.
+   * Свой генератор случайных чисел: раскладка самого уровня не меняется.
+   */
+  private buildBottomCliffs(): void {
+    const b = this.plan.biome;
+    const L = this.plan.length;
+    const pad = C.TOUCH_WORLD_BOTTOM_PAD;
+    const rng = new Phaser.Math.RandomDataGenerator([`${this.run.seed}:bottom`]);
+    const dark = toColor(b.cliffDark);
+    this.add.rectangle(-C.SIDE_EXTRA, L, C.SIDE_EXTRA + C.SIDE_WALL, pad, dark).setOrigin(0).setDepth(C.DEPTH.decal);
+    this.add.rectangle(C.GAME_WIDTH - C.SIDE_WALL, L, C.SIDE_EXTRA + C.SIDE_WALL, pad, dark).setOrigin(0).setDepth(C.DEPTH.decal);
+    for (let y = L + 80; y < L + pad; y += 62) {
+      for (const side of [0, 1]) {
+        const x = side === 0 ? rng.between(-20, 20) : C.GAME_WIDTH - rng.between(-20, 20);
+        const yy = y + rng.between(-14, 14);
+        this.keepDecor(this.add.image(x, yy, biomeKey(b, 'cliff'))
+          .setOrigin(0.5, 0.7)
+          .setScale(rng.realInRange(0.8, 1.1))
+          .setFlipX(side === 1)
+          .setDepth(C.DEPTH.world + yy + 40), yy);
+      }
+    }
   }
 
   /**
@@ -612,9 +691,10 @@ export class GameScene extends Phaser.Scene {
       scene: this,
       playerX: () => this.player.x,
       playerY: () => this.player.y,
-      spawnDummy: (x, y) => {
+      spawnDummy: (x, y, hp) => {
         const e = this.createEnemy('dummy', x, y);
         e.awake = true;
+        if (hp !== undefined) e.hp = e.maxHp = hp;
         this.puff(x, y, 0xffffff, 8);
         return e;
       },
@@ -625,7 +705,8 @@ export class GameScene extends Phaser.Scene {
         e.shadow.destroy();
       },
       fireShot: (x, y, angle, speed) => this.fireShot(x, y, angle, speed, false),
-    });
+      skip: () => this.skipTutorial(),
+    }, this.touch !== null);
   }
 
   private skipTutorial(): void {
@@ -722,7 +803,7 @@ export class GameScene extends Phaser.Scene {
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       sfx.unlock();
       // Запоминаем клик: даже очень короткое нажатие (между кадрами) даст выстрел.
-      if (pointer.leftButtonDown()) this.mouseShotQueued = true;
+      if (!this.touch && pointer.leftButtonDown()) this.mouseShotQueued = true;
     });
 
     kb.on('keydown-ESC', () => this.togglePause());
@@ -761,7 +842,10 @@ export class GameScene extends Phaser.Scene {
     this.cullDecor();
     this.updateDayCycle();
     this.updateFps();
+    this.assignCameras();
     this.updateHurtOverlay(dt);
+    this.touch?.setActive(this.mode === 'play');
+    this.touch?.update(dt);
     this.hud.update({
       run: this.run,
       stamina: this.player.stamina,
@@ -807,7 +891,8 @@ export class GameScene extends Phaser.Scene {
     const x = (k.right.isDown || k.right2.isDown ? 1 : 0) - (k.left.isDown || k.left2.isDown ? 1 : 0);
     const y = (k.down.isDown || k.down2.isDown ? 1 : 0) - (k.up.isDown || k.up2.isDown ? 1 : 0);
     const len = Math.hypot(x, y);
-    return len > 0 ? { x: x / len, y: y / len } : { x: 0, y: 0 };
+    if (len > 0) return { x: x / len, y: y / len };
+    return this.touch ? this.touch.move() : { x: 0, y: 0 };
   }
 
   private updatePlayer(dt: number): void {
@@ -815,6 +900,8 @@ export class GameScene extends Phaser.Scene {
     const run = this.run;
     const move = this.moveInput();
     const pointer = this.input.activePointer;
+    // Нажатие "Рывка" во время переката сбрасываем, чтобы не было запоздалого второго.
+    const touchRoll = this.touch?.consumeRoll() ?? false;
 
     p.invuln -= dt;
     p.staminaDelay -= dt;
@@ -822,8 +909,8 @@ export class GameScene extends Phaser.Scene {
     if (p.roll > 0) {
       this.updateRoll(dt);
     } else {
-      p.crouch = this.keys.crouch.isDown || this.keys.crouch2.isDown || pointer.rightButtonDown();
-      if (Phaser.Input.Keyboard.JustDown(this.keys.roll)) this.tryRoll(move.x, move.y);
+      p.crouch = this.keys.crouch.isDown || this.keys.crouch2.isDown || pointer.rightButtonDown() || !!this.touch?.crouching;
+      if (Phaser.Input.Keyboard.JustDown(this.keys.roll) || touchRoll) this.tryRoll(move.x, move.y);
 
       const pool = this.poolAt(p.x, p.y);
       const speed = C.PLAYER_BASE_SPEED * run.speedMul
@@ -871,6 +958,7 @@ export class GameScene extends Phaser.Scene {
     p.rollHits.clear();
     p.crouch = false;
     p.stamina -= cost;
+    this.tutorial?.onRoll();
     p.staminaDelay = C.STAMINA_REGEN_DELAY;
     p.burstLeft = 0;
     this.run.stats.rolls += 1;
@@ -1025,7 +1113,7 @@ export class GameScene extends Phaser.Scene {
     p.bowAngle += turn * Math.min(1, dt * C.BOW_TURN_SPEED);
     p.bowKick = Math.max(0, p.bowKick - dt * 7);
 
-    const holding = (this.keys.fire.isDown || this.input.activePointer.leftButtonDown()) && this.mode === 'play';
+    const holding = this.wantsFire() && this.mode === 'play';
     const interval = C.FIRE_INTERVAL / this.run.fireRateMul;
     const targetDraw = holding ? Phaser.Math.Clamp(1 - p.fireCooldown / interval, 0, 1) : 0;
     p.bowDraw += (targetDraw - p.bowDraw) * Math.min(1, dt * 18);
@@ -1058,7 +1146,7 @@ export class GameScene extends Phaser.Scene {
   /** Куда смотрит лук между выстрелами: на ближайшего врага, иначе — по ходу движения. */
   private updateIdleAim(): void {
     const p = this.player;
-    if (this.input.activePointer.leftButtonDown()) return;
+    if (!this.touch && this.input.activePointer.leftButtonDown()) return;
     const target = this.nearestEnemy(p.x, p.y, C.AUTO_AIM_RANGE, []);
     if (target) p.aim = Math.atan2(target.y - p.y, target.x - p.x);
     else if (Math.hypot(p.vx, p.vy) > 60) p.aim = Math.atan2(p.vy, p.vx);
@@ -1066,11 +1154,17 @@ export class GameScene extends Phaser.Scene {
 
   private updateCamera(dt: number): void {
     const cam = this.cameras.main;
+    cam.scrollX += (this.cameraTargetX() - cam.scrollX) * Math.min(1, dt * 8);
+    const viewH = this.worldViewH();
+    const anchor = this.touch ? C.TOUCH_CAMERA_ANCHOR : C.CAMERA_ANCHOR;
     if (this.arenaLocked && this.arena) {
-      cam.scrollY += (this.arena.top - cam.scrollY) * Math.min(1, dt * 4);
+      // Арена целиком в кадре; если экран ниже арены (телефон) — камера ходит за героем внутри неё.
+      const lowest = Math.max(this.arena.top, this.arena.bottom - viewH + this.cameraDrop());
+      const arenaTarget = Phaser.Math.Clamp(this.player.y - viewH * anchor, this.arena.top, lowest);
+      cam.scrollY += (arenaTarget - cam.scrollY) * Math.min(1, dt * 4);
       return;
     }
-    const target = Phaser.Math.Clamp(this.player.y - viewHeight(this) * C.CAMERA_ANCHOR, 0, this.plan.length - viewHeight(this));
+    const target = Phaser.Math.Clamp(this.player.y - viewH * anchor, 0, this.plan.length - viewH + this.cameraDrop());
     cam.scrollY += (target - cam.scrollY) * Math.min(1, dt * 8);
   }
 
@@ -1138,10 +1232,8 @@ export class GameScene extends Phaser.Scene {
 
     if (p.burstLeft <= 0) this.updateIdleAim();
 
-    const pointer = this.input.activePointer;
-    const mouse = pointer.leftButtonDown() || this.mouseShotQueued;
-    const wantFire = this.keys.fire.isDown || mouse;
-    if (!wantFire || p.roll > 0 || p.fireCooldown > 0) return;
+    const mouse = this.mouseFireAllowed() && (this.input.activePointer.leftButtonDown() || this.mouseShotQueued);
+    if (!this.wantsFire() || p.roll > 0 || p.fireCooldown > 0) return;
     this.mouseShotQueued = false;
 
     sfx.unlock();
@@ -1156,6 +1248,21 @@ export class GameScene extends Phaser.Scene {
     p.burstAngle = angle;
     if (this.run.ring && p.volley % C.RING_EVERY_VOLLEYS === 0) this.fireRing(C.RING_DAMAGE_MUL);
     p.squash = -0.1;
+  }
+
+  /** Хочет ли игрок стрелять: пробел или ЛКМ; на телефоне — сам, когда рядом есть враг. */
+  private wantsFire(): boolean {
+    if (this.touch) return this.nearestEnemy(this.player.x, this.player.y, C.AUTO_AIM_RANGE, []) !== null;
+    if (!this.mouseFireAllowed()) {
+      this.mouseShotQueued = false;
+      return this.keys.fire.isDown;
+    }
+    return this.keys.fire.isDown || this.input.activePointer.leftButtonDown() || this.mouseShotQueued;
+  }
+
+  /** Мышью не стреляем на телефоне и на шаге обучения, где учат пробел. */
+  private mouseFireAllowed(): boolean {
+    return !this.touch && (this.tutorial?.allowsMouseFire() ?? true);
   }
 
   /** Мышь — стрельба в курсор; пробел — автоприцел в ближайшего врага, иначе вперёд. */
@@ -1246,7 +1353,7 @@ export class GameScene extends Phaser.Scene {
       a.y += a.vy * dt;
       a.life -= dt;
 
-      const offscreen = a.y < cam.scrollY - 40 || a.y > cam.scrollY + viewHeight(this) + 40 || a.x < 0 || a.x > C.GAME_WIDTH;
+      const offscreen = a.y < cam.scrollY - 40 || a.y > cam.scrollY + this.worldViewH() + 40 || a.x < 0 || a.x > C.GAME_WIDTH;
       if (offscreen) a.life = 0;
       if (a.life <= 0) continue;
 
@@ -1452,7 +1559,7 @@ export class GameScene extends Phaser.Scene {
     for (const e of this.enemies) {
       if (e.dead) continue;
       if (!e.awake) {
-        if (e.kind !== 'boss' && this.levelTime > C.START_GRACE && e.y > cam.scrollY + C.WAKE_INSET && e.y < cam.scrollY + viewHeight(this)) this.wake(e);
+        if (e.kind !== 'boss' && this.levelTime > C.START_GRACE && e.y > cam.scrollY + C.WAKE_INSET && e.y < cam.scrollY + this.worldViewH()) this.wake(e);
         // Спящий враг за экраном: просто прячем, без анимации.
         if (!e.awake && !this.isOnScreen(e.y)) {
           e.sprite.setVisible(false);
@@ -1734,7 +1841,7 @@ export class GameScene extends Phaser.Scene {
       s.x += s.vx * dt;
       s.y += s.vy * dt;
       s.life -= dt;
-      if (s.y > cam.scrollY + viewHeight(this) + 60 || s.y < cam.scrollY - 200 || s.x < 0 || s.x > C.GAME_WIDTH) s.life = 0;
+      if (s.y > cam.scrollY + this.worldViewH() + 60 || s.y < cam.scrollY - 200 || s.x < 0 || s.x > C.GAME_WIDTH) s.life = 0;
       if (!s.high && this.obstacles.some((o) => Math.hypot(o.x - s.x, o.y - s.y) < o.r)) {
         s.life = 0;
         this.dust.explode(3, s.x, s.y);
@@ -1752,7 +1859,6 @@ export class GameScene extends Phaser.Scene {
         if (!s.dodged && (ducked || p.roll > 0)) {
           s.dodged = true;
           this.run.stats.dodges += 1;
-          if (p.roll > 0) this.tutorial?.onRollDodge();
         }
       }
       const h = s.high ? C.HIGH_SHOT_HEIGHT : 8;
@@ -2046,6 +2152,7 @@ export class GameScene extends Phaser.Scene {
     saveRun(run);
     const cam = this.cameras.main;
     cam.fadeOut(450, 20, 10, 30);
+    this.uiCam?.fadeOut(450, 20, 10, 30);
     cam.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.restart({ run }));
   }
 
@@ -2105,6 +2212,7 @@ export class GameScene extends Phaser.Scene {
     at(9900, () => {
       const cam = this.cameras.main;
       cam.fadeOut(1100, 255, 246, 225);
+      this.uiCam?.fadeOut(1100, 255, 246, 225);
       cam.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start('EndScene', { run: this.run }));
     });
   }
@@ -2152,7 +2260,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private heliArrive(): void {
-    const body = this.add.image(C.GAME_WIDTH / 2 + viewWidth(this) / 2 + 200, -150, 'heli').setDepth(C.DEPTH.overlay - 7).setAngle(-8);
+    const body = this.add.image(C.GAME_WIDTH / 2 + this.worldViewW() / 2 + 200, -150, 'heli').setDepth(C.DEPTH.overlay - 7).setAngle(-8);
     const rotor = this.add.image(body.x, body.y, 'rotor').setDepth(C.DEPTH.overlay - 6).setAlpha(0.8);
     const shadow = this.add.image(body.x, body.y, 'shadow').setDepth(C.DEPTH.shadow).setScale(3, 2).setAlpha(0);
     const ladder = this.add.graphics().setDepth(C.DEPTH.overlay - 8);
@@ -2190,7 +2298,7 @@ export class GameScene extends Phaser.Scene {
     const heli = this.heli;
     if (!heli) return;
     sfx.gateOpen();
-    const dx = -viewWidth(this);
+    const dx = -this.worldViewW();
     const dy = -520;
     this.tweens.add({ targets: heli.body, x: heli.body.x + dx, y: heli.body.y + dy, angle: -14, duration: 2600, ease: 'Sine.In' });
     this.tweens.add({ targets: this.player.sprite, x: this.player.sprite.x + dx, y: this.player.sprite.y + dy, duration: 2600, ease: 'Sine.In' });
@@ -2266,12 +2374,17 @@ export class GameScene extends Phaser.Scene {
       this.scene.restart({ run: loadRun() ?? newRun(this.run.season) });
     }));
     this.pauseButton(fixed, 484, 'Главное меню', false, () => this.leavePause(() => this.scene.start('MenuScene')));
+    if (this.touch) {
+      this.pauseButton(fixed, 546, 'Настроить управление', false, () => openTouchEditor(this, () => this.touch?.reloadLayout()));
+    }
 
-    const controls = [
-      'WASD — идти   ·   Пробел / ЛКМ — стрелять   ·   Shift — перекат',
-      'Ctrl / C / ПКМ — присесть   ·   Esc — продолжить',
-    ].join('\n');
-    fixed(this.add.text(cx, viewHeight(this) - 62, controls, {
+    const controls = this.touch
+      ? 'Джойстик — идти   ·   стрельба автоматическая   ·   Рывок и Присед — кнопки'
+      : [
+        'WASD — идти   ·   Пробел / ЛКМ — стрелять   ·   Shift — перекат',
+        'Ctrl / C / ПКМ — присесть   ·   Esc — продолжить',
+      ].join('\n');
+    fixed(this.add.text(cx, viewHeight(this) - (this.touch ? 36 : 62), controls, {
       ...style, fontSize: '15px', color: '#b8a8b8', strokeThickness: 3,
     }).setOrigin(0.5));
     this.pauseParts = parts;
@@ -2387,31 +2500,7 @@ export class GameScene extends Phaser.Scene {
     this.dust.explode(count, x, y);
   }
 
-  /** Пока висит баннер уровня или босса, плашка смены суток ждёт (время в мс сцены). */
-  private bannerUntil = 0;
-
-  /** Плашка смены фазы суток: ниже и мельче баннера уровня и не накладывается на него. */
-  private showPhaseToast(title: string, subtitle: string): void {
-    const wait = this.bannerUntil - this.time.now;
-    if (wait > 0) {
-      this.time.delayedCall(wait, () => this.showPhaseToast(title, subtitle));
-      return;
-    }
-    const style = { fontFamily: C.FONT, fontStyle: 'bold', stroke: '#1a1020', align: 'center' };
-    const cx = viewWidth(this) / 2;
-    const big = this.add.text(cx, C.PHASE_TOAST_Y, title, { ...style, fontSize: '32px', color: '#fff6dc', strokeThickness: 6 })
-      .setOrigin(0.5).setScrollFactor(0).setDepth(C.DEPTH.hud + 4).setAlpha(0);
-    const small = this.add.text(cx, C.PHASE_TOAST_Y + 34, subtitle, { ...style, fontSize: '16px', color: '#ffd8a0', strokeThickness: 4 })
-      .setOrigin(0.5).setScrollFactor(0).setDepth(C.DEPTH.hud + 4).setAlpha(0);
-    this.tweens.add({ targets: [big, small], alpha: 1, duration: 250 });
-    this.tweens.add({
-      targets: [big, small], alpha: 0, y: '-=14', delay: 2000, duration: 450,
-      onComplete: () => { big.destroy(); small.destroy(); },
-    });
-  }
-
   private showBanner(title?: string, subtitle?: string): void {
-    this.bannerUntil = this.time.now + C.BANNER_DURATION_MS;
     const plan = this.plan;
     const main = title ?? (plan.isTutorial ? 'Обучение' : plan.biome.name);
     const sub = subtitle ?? (plan.isTutorial ? 'Перед восхождением' : plan.isBoss ? `Уровень ${plan.level} · логово босса` : `Уровень ${plan.level} из ${C.LEVELS_PER_SEASON}`);

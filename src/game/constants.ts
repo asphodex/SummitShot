@@ -181,24 +181,65 @@ export const SKY_DUSK = 0xffb48a;
 export const SKY_NIGHT = 0x5a68b0;
 /** Плотность тумана сверху экрана днём (к ночи он редеет). */
 export const FOG_ALPHA = 0.4;
-/** Где показывается плашка смены суток — ниже баннера уровня. */
-export const PHASE_TOAST_Y = 300;
-/** Сколько висит баннер уровня/босса (плашка смены суток ждёт его). */
-export const BANNER_DURATION_MS = 2300;
 
 export const SAVE_KEY = 'summit-shot-save-v1';
 /** Отметка, что обучение пройдено — второй раз его не показываем. */
 export const TUTORIAL_KEY = 'summit-shot-tutorial-done';
+/** Где хранится раскладка сенсорного управления (позиции и размеры). */
+export const TOUCH_LAYOUT_KEY = 'summit-shot-touch-layout';
 
 // --- Обучение (уровень 0) --------------------------------------------------------
 
 export const TUTORIAL_LENGTH = 1500;
 /** Бревно во всю ширину прохода — под ним нужно проползти в приседе. */
 export const TUTORIAL_BEAM_Y = 620;
+/** Второе бревно, выше первого, — его учат проскочить перекатом. */
+export const TUTORIAL_ROLL_BEAM_Y = 420;
+/** Здоровье мишени на шаге с пробелом: столько, чтобы удобнее было зажать, чем жать по разу. */
+export const TUTORIAL_HOLD_DUMMY_HP = 80;
 /** Как часто мишень-стрелок стреляет на шаге с перекатом. */
 export const TUTORIAL_SHOT_INTERVAL = 1.3;
 export const TUTORIAL_SHOT_SPEED = 230;
+/** Сколько перекатов нужно сделать после первого выстрела мишени. */
+export const TUTORIAL_ROLLS = 3;
+/** Блок "Задание" слева, под полосками здоровья и выносливости. */
+export const TUTORIAL_TASK_X = 16;
+export const TUTORIAL_TASK_Y = 64;
+export const TUTORIAL_TASK_WIDTH = 260;
 export const GAME_TITLE = 'SUMMIT SHOT';
+
+// --- Сенсорное управление (телефоны и планшеты) ------------------------------------
+
+/**
+ * На телефоне мир показывается крупнее: зум = WORLD_ZOOM_REF_SIDE / короткая сторона экрана (в CSS-пикселях),
+ * но не больше MAX_WORLD_ZOOM. iPhone 12 (390) — ≈1.55; планшеты (768+) — без зума.
+ */
+export const WORLD_ZOOM_REF_SIDE = 600;
+export const MAX_WORLD_ZOOM = 1.6;
+/** На телефоне герой выше на экране (доля высоты), чтобы его не закрывал джойстик внизу. */
+export const TOUCH_CAMERA_ANCHOR = 0.5;
+/** ...поэтому камера может опуститься ниже края уровня; там дорисованы земля и скалы на столько пикселей. */
+export const TOUCH_WORLD_BOTTOM_PAD = 700;
+
+/**
+ * Радиус основания джойстика и ручки — в CSS-пикселях экрана (при размере 1),
+ * чтобы под пальцем они были одного размера на любом телефоне и при любом повороте.
+ */
+export const JOYSTICK_RADIUS = 56;
+export const JOYSTICK_KNOB_RADIUS = 23;
+/** Палец, коснувшийся экрана в пределах radius × это число от центра, берёт джойстик. */
+export const JOYSTICK_GRAB_MUL = 1.8;
+/** Мёртвая зона джойстика: малые отклонения не двигают героя (доля радиуса). */
+export const JOYSTICK_DEAD_ZONE = 0.15;
+/** Радиус кнопок рывка, приседа и паузы — тоже в CSS-пикселях. */
+export const TOUCH_BUTTON_RADIUS = 40;
+export const TOUCH_PAUSE_RADIUS = 20;
+/** Размер подписей на кнопках (CSS-пиксели). */
+export const TOUCH_LABEL_SIZE = 13;
+/** Пределы размера элементов в настройках и шаг кнопок −/+. */
+export const TOUCH_SIZE_MIN = 0.6;
+export const TOUCH_SIZE_MAX = 1.8;
+export const TOUCH_SIZE_STEP = 0.1;
 
 export const DEPTH = {
   ground: 0,
