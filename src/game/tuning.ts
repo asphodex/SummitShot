@@ -7,8 +7,8 @@ import * as C from './constants';
  */
 export const TUNING = {
   dayCycle: {
-    /** Пикселей подъёма на полную смену дня ночью (и столько же — обратно). */
-    climbPerPhase: C.CLIMB_PER_PHASE,
+    /** Секунд на полную смену дня ночью (и столько же — обратно). */
+    phaseDuration: C.PHASE_DURATION,
     /** С какой "темноты" (0..1) начинается закат и ночь. */
     duskFrom: C.DUSK_FROM,
     nightFrom: C.NIGHT_FROM,
@@ -37,7 +37,7 @@ export const TUNING = {
 };
 
 /** Эти значения не могут быть нулём: на них делим или от них зависит сила врага. */
-const MUST_BE_POSITIVE = new Set(['climbPerPhase', 'levelsPerUpgrade', 'warm', 'cold']);
+const MUST_BE_POSITIVE = new Set(['phaseDuration', 'levelsPerUpgrade', 'warm', 'cold']);
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);

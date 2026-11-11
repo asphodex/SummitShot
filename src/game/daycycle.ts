@@ -3,10 +3,9 @@ import { SKY_DUSK, SKY_NIGHT } from './constants';
 import { TUNING } from './tuning';
 
 /**
- * Смена суток: условия меняются по мере подъёма в гору.
- * За climbPerPhase пикселей подъёма день полностью сменяется ночью, ещё за столько же — обратно.
- * Учитывается только самая высокая точка уровня, так что отступлением день не вернуть.
- * Длина и границы фаз, сила врагов по фазам — в public/config.jsonc (см. tuning.ts).
+ * Смена суток: условия меняются со временем игры.
+ * За phaseDuration секунд день полностью сменяется ночью, ещё за столько же — обратно.
+ * Длительность и границы фаз, сила врагов по фазам — в public/config.jsonc (см. tuning.ts).
  */
 
 export type DayPhase = 'day' | 'dusk' | 'night';
@@ -14,9 +13,9 @@ export type DayPhase = 'day' | 'dusk' | 'night';
 /** Тёплые ("летние") враги слабеют к ночи, ледяные — крепнут. */
 export type Temperature = 'warm' | 'cold' | 'neutral';
 
-/** 0 — полдень, 1 — глубокая ночь. Треугольная волна: к ночи за climbPerPhase и обратно за столько же. */
-export function nightness(climb: number): number {
-  const t = (climb / TUNING.dayCycle.climbPerPhase) % 2;
+/** 0 — полдень, 1 — глубокая ночь. Треугольная волна: к ночи за phaseDuration и обратно за столько же. */
+export function nightness(elapsedSeconds: number): number {
+  const t = (elapsedSeconds / TUNING.dayCycle.phaseDuration) % 2;
   return t < 1 ? t : 2 - t;
 }
 
@@ -38,8 +37,8 @@ export const PHASE_TITLE: Record<DayPhase, string> = {
 };
 
 /** Ночь уже отступает — средняя фаза на обратном пути называется "Рассвет". */
-export function isDawn(climb: number): boolean {
-  return (climb / TUNING.dayCycle.climbPerPhase) % 2 >= 1;
+export function isDawn(elapsedSeconds: number): boolean {
+  return (elapsedSeconds / TUNING.dayCycle.phaseDuration) % 2 >= 1;
 }
 
 export function phaseTitle(phase: DayPhase, dawn: boolean): string {

@@ -347,15 +347,12 @@ export class GameScene extends Phaser.Scene {
   }
 
   /**
-   * Смена суток по мере подъёма: экран темнеет, тёплые враги слабеют, ледяные крепнут.
-   * Считается весь подъём за забег, на текущем уровне — только самая высокая точка.
+   * Смена суток по игровому времени: экран темнеет, тёплые враги слабеют, ледяные крепнут.
+   * Время сохраняется между уровнями; на паузе и в меню выбора оно не идёт.
    */
   private updateDayCycle(initial = false): void {
-    // При первом вызове игрока ещё нет (мир строится раньше), а подъём на уровне — 0.
-    // Старт игрока — plan.length - 130 (см. createPlayer).
-    if (!initial) this.levelClimb = Math.max(this.levelClimb, this.plan.length - 130 - this.player.y);
-    const climb = this.totalClimb();
-    const night = this.plan.isTutorial ? 0 : nightness(climb);
+    const elapsed = this.run.stats.time;
+    const night = this.plan.isTutorial ? 0 : nightness(elapsed);
     this.sky.setFillStyle(skyColor(night), 1);
     // Ночью туман редеет — светлая дымка в темноте выглядела бы засветом.
     this.fog.setAlpha(C.FOG_ALPHA * (1 - night * 0.6));
@@ -363,13 +360,15 @@ export class GameScene extends Phaser.Scene {
     const phase = phaseOf(night);
     if (phase === this.dayPhase && !initial) return;
     this.dayPhase = phase;
-    const dawn = isDawn(climb);
+    const dawn = isDawn(elapsed);
     this.phaseText.setText(phaseHint(phase, dawn));
     if (initial) return;
     sfx.gateOpen();
   }
 
   private totalClimb(): number {
+    if (this.plan.isTutorial) return this.run.stats.climb;
+    this.levelClimb = Math.max(this.levelClimb, this.plan.length - 130 - this.player.y);
     return this.run.stats.climb + this.levelClimb;
   }
 
