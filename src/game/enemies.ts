@@ -43,8 +43,8 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
   dummy: { cls: 'special', common: false, unlock: 99, pack: 1, hp: 20, speed: 0, radius: 18, damage: 0, xp: 2, flying: false, temp: 'neutral' },
   // Общие — открываются по ходу сезона и встречаются везде.
   gnat: { cls: 'flyer', common: true, unlock: 2, pack: 4, hp: 7, speed: 175, radius: 9, damage: 6, xp: 1, flying: true, temp: 'warm' },
-  healer: { cls: 'special', common: true, unlock: 9, pack: 1, hp: 26, speed: 85, radius: 14, damage: 8, xp: 8, flying: false, temp: 'neutral' },
-  sniper: { cls: 'ranged', common: true, unlock: 12, pack: 1, hp: 24, speed: 80, radius: 14, damage: 10, xp: 7, flying: false, temp: 'neutral' },
+  healer: { cls: 'special', common: true, unlock: 5, pack: 1, hp: 26, speed: 85, radius: 14, damage: 8, xp: 8, flying: false, temp: 'neutral' },
+  sniper: { cls: 'ranged', common: true, unlock: 7, pack: 1, hp: 24, speed: 80, radius: 14, damage: 10, xp: 7, flying: false, temp: 'neutral' },
 };
 
 export const ALL_ENEMY_KINDS = Object.keys(ENEMY_DEFS) as EnemyKind[];

@@ -15,10 +15,10 @@ export const SIDE_WALL = 70;
 export const SIDE_EXTRA = 600;
 /** Шаг рядов дальних скал за краями поля. */
 export const OUTER_CLIFF_STEP = 110;
-export const LEVELS_PER_SEASON = 35;
-export const BOSS_EVERY = 7;
+export const LEVELS_PER_SEASON = 20;
+export const BOSS_EVERY = 4;
 export const LEVEL_MIN_LENGTH = 1800;
-export const LEVEL_MAX_LENGTH = 4400;
+export const LEVEL_MAX_LENGTH = 3200;
 export const BOSS_LEVEL_LENGTH = 1700;
 /** Высота арены босса (равна экрану — камера на арене замирает). */
 export const BOSS_ARENA_HEIGHT = GAME_HEIGHT;
@@ -83,9 +83,9 @@ export const ARROW_STRETCH_TIME = 0.12;
  * С какого уровня можно получить 2-ю и 3-ю стрелу очереди, веер и стрелы по кругу.
  * По умолчанию; перекрываются public/config.jsonc (секция progression).
  */
-export const BURST_UNLOCK_LEVELS = [3, 9];
-export const SPREAD_UNLOCK_LEVEL = 6;
-export const RING_UNLOCK_LEVEL = 12;
+export const BURST_UNLOCK_LEVELS = [2, 5];
+export const SPREAD_UNLOCK_LEVEL = 4;
+export const RING_UNLOCK_LEVEL = 7;
 
 // --- Активная броня и пассивки ------------------------------------------------
 
@@ -112,13 +112,13 @@ export const ADRENALINE_STAMINA = 15;
 export const XP_MAGNET_RADIUS = 140;
 export const XP_PICKUP_RADIUS = 24;
 /** В среднем одно усиление на столько уровней (если убивать всех). По умолчанию; перекрывается public/config.jsonc. */
-export const LEVELS_PER_UPGRADE = 1.15;
+export const LEVELS_PER_UPGRADE = 0.7;
 
 // --- Рост силы врагов ---------------------------------------------------------
 // HP врагов и боссов — значения по умолчанию; перекрываются public/config.jsonc (секция enemies).
 
 /** HP врагов растёт на столько за каждый пройденный уровень сезона... */
-export const ENEMY_HP_PER_LEVEL = 0.12;
+export const ENEMY_HP_PER_LEVEL = 0.21;
 /** ...но не быстрее, чем эта доля от роста атакующей силы героя. */
 export const ENEMY_HP_TRACKING = 0.6;
 /** Каждый новый сезон враги крепче (герой начинает заново). */
@@ -136,7 +136,7 @@ export const BOSS_SHAKE_MUL = 0.1;
 // --- Боссы и враги --------------------------------------------------------------
 
 export const BOSS_BASE_HP = 600;
-/** Лавовый монстр на вершине вулкана (уровень 35) — крепче обычного босса. */
+/** Лавовый монстр на вершине вулкана (уровень 20) — крепче обычного босса. */
 export const FINAL_BOSS_HP_MUL = 1.6;
 /** Дополнительный множитель HP боссов: у первого босса и у последнего (между ними — плавно). */
 export const BOSS_HP_BOOST_FIRST = 3;

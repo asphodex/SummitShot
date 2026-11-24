@@ -268,7 +268,7 @@ export class GameScene extends Phaser.Scene {
 
   /**
    * Сколько опыта нужно до следующего усиления: весь опыт врагов этого уровня
-   * × levelsPerUpgrade из конфига (≈ одно усиление на 1.15 уровня, если зачищать всё).
+   * × levelsPerUpgrade из конфига (≈ одно усиление на 0.7 уровня, если зачищать всё).
    */
   private computeXpNeeded(): number {
     const spawnXp = this.layout.spawns.reduce((sum, s) => sum + ENEMY_DEFS[s.kind].xp, 0);

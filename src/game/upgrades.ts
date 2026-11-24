@@ -5,6 +5,7 @@ import {
   PLAYER_BASE_HP,
   PLAYER_BASE_STAMINA,
   RING_POWER,
+  LEVELS_PER_SEASON,
   SAVE_KEY,
   SPREAD_POWER,
   TUTORIAL_KEY,
@@ -302,7 +303,10 @@ export function loadRun(): RunState | null {
     if (typeof saved.level !== 'number' || typeof saved.hp !== 'number') return null;
     // Сохранения старых версий могут не знать о новых полях — дополняем значениями по умолчанию.
     const base = newRun(saved.season ?? 0);
-    return { ...base, ...saved, stats: { ...base.stats, ...saved.stats } };
+    const run = { ...base, ...saved, stats: { ...base.stats, ...saved.stats } };
+    // Сохранение из версии с 35 уровнями не должно выходить за конец сезона.
+    run.level = Math.min(run.level, LEVELS_PER_SEASON);
+    return run;
   } catch {
     return null;
   }

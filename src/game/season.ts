@@ -240,7 +240,7 @@ function rngFor(seed: string, season: number, level: number, salt: string): Phas
 }
 
 /**
- * Микс врагов уровня: 1–2 биомных врага (они меняются каждые 7 уровней вместе с биомом)
+ * Микс врагов уровня: 1–2 биомных врага (они меняются каждые BOSS_EVERY уровней вместе с биомом)
  * + 0–2 общих, уже открытых к этому уровню. Предпочитаем классы, которых в миксе ещё нет.
  */
 function rollMix(rng: Phaser.Math.RandomDataGenerator, biome: Biome, level: number): EnemyKind[] {
