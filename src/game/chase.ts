@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import * as C from './constants';
 import { sfx } from './sfx';
+import { TUNING } from './tuning';
 import { viewHeight, viewWidth } from './view';
 
 /** 0 — затишье, 1 — предупреждение, 2 — волна. Идут по кругу 0 → 1 → 2 → 0. */
@@ -12,6 +13,8 @@ export type ChaseEvent = 'warn' | 'surge' | 'calm' | null;
 interface ChaseStyle {
   /** Название стихии — в баннере и подсказках. */
   name: string;
+  /** Профиль стихии в config.jsonc (chase.hazards.<hazard>). */
+  hazard: keyof typeof TUNING.chase.hazards;
   fill: number;
   deep: number;
   edge: number;
@@ -19,11 +22,11 @@ interface ChaseStyle {
 
 /** Стихия каждого биома. Во втором сезоне id биомов с приставкой "dusk-". */
 const STYLES: Record<string, ChaseStyle> = {
-  shore: { name: 'Прилив', fill: 0x3f8fd8, deep: 0x1f4f98, edge: 0xe8f6ff },
-  tropics: { name: 'Наводнение', fill: 0x5a8a3a, deep: 0x2f5a2a, edge: 0xd8f0a0 },
-  alpine: { name: 'Лавина', fill: 0xe4ecfa, deep: 0xa8b8d8, edge: 0xffffff },
-  mesa: { name: 'Песчаная буря', fill: 0xc8803f, deep: 0x8a4f2a, edge: 0xffd8a0 },
-  caldera: { name: 'Лава', fill: 0xff5a1f, deep: 0x9a2010, edge: 0xffd23f },
+  shore: { name: 'Прилив', hazard: 'tide', fill: 0x3f8fd8, deep: 0x1f4f98, edge: 0xe8f6ff },
+  tropics: { name: 'Наводнение', hazard: 'flood', fill: 0x5a8a3a, deep: 0x2f5a2a, edge: 0xd8f0a0 },
+  alpine: { name: 'Лавина', hazard: 'avalanche', fill: 0xe4ecfa, deep: 0xa8b8d8, edge: 0xffffff },
+  mesa: { name: 'Песчаная буря', hazard: 'sandstorm', fill: 0xc8803f, deep: 0x8a4f2a, edge: 0xffd8a0 },
+  caldera: { name: 'Лава', hazard: 'lava', fill: 0xff5a1f, deep: 0x9a2010, edge: 0xffd23f },
 };
 
 function styleFor(biomeId: string): ChaseStyle {
@@ -63,7 +66,7 @@ export class Chase {
     this.style = styleFor(biomeId);
     this.progress = Phaser.Math.Clamp(progress, 0, 1);
     this.y = startY;
-    this.timer = C.CHASE_FIRST_CALM;
+    this.timer = TUNING.chase.firstCalm;
     // Над миром, но под цифрами урона и туманом.
     this.g = scene.add.graphics().setDepth(C.DEPTH.overlay - 2);
     this.warnGlow = scene.add.graphics().setScrollFactor(0).setDepth(C.DEPTH.overlay + 3);
@@ -74,7 +77,7 @@ export class Chase {
 
   /**
    * Шаг погони. camBottom — нижний край видимого мира: стихия не отстаёт от него
-   * больше чем на CHASE_MAX_LAG. ceiling — выше этой Y стихия не поднимается.
+   * больше чем на chase.maxLag. ceiling — выше этой Y стихия не поднимается.
    */
   update(dt: number, camBottom: number, ceiling: number): ChaseEvent {
     this.time += dt;
@@ -82,13 +85,13 @@ export class Chase {
     const event = this.timer <= 0 ? this.nextPhase() : null;
 
     this.y -= this.speed() * dt;
-    this.y = Math.max(ceiling, Math.min(this.y, camBottom + C.CHASE_MAX_LAG));
+    this.y = Math.max(ceiling, Math.min(this.y, camBottom + TUNING.chase.maxLag));
 
     if (this.phase === 1) {
       this.rumbleTimer -= dt;
       if (this.rumbleTimer <= 0) {
         this.rumbleTimer = 0.45;
-        sfx.rumble(1 - this.timer / C.CHASE_WARN_TIME);
+        sfx.rumble(1 - this.timer / TUNING.chase.warnTime);
       }
     }
     return event;
@@ -98,32 +101,52 @@ export class Chase {
     return Phaser.Math.Linear(range[0], range[1], this.progress);
   }
 
+  /** Профиль стихии: множители скорости и длительностей. */
+  get profile(): (typeof TUNING.chase.hazards)[keyof typeof TUNING.chase.hazards] {
+    return TUNING.chase.hazards[this.style.hazard];
+  }
+
+  private surgeTime(): number {
+    return this.lerp(TUNING.chase.surgeTime) * this.profile.surgeTimeMul;
+  }
+
   private speed(): number {
+    const c = TUNING.chase;
+    const h = this.profile;
     if (this.phase === 2) {
       // Волна разгоняется в начале и стихает к концу — так рывок читается лучше.
-      const t = 1 - this.timer / this.lerp(C.CHASE_SURGE_TIME);
-      return this.lerp(C.CHASE_SURGE_SPEED) * Math.min(1, 0.35 + t * 3) * (t > 0.8 ? 0.6 : 1);
+      const t = 1 - this.timer / this.surgeTime();
+      return this.lerp(c.surgeSpeed) * h.speedMul * Math.min(1, 0.35 + t * 3) * (t > 0.8 ? 0.6 : 1);
     }
-    return this.phase === 1 ? C.CHASE_WARN_SPEED : C.CHASE_CREEP_SPEED;
+    return (this.phase === 1 ? c.warnSpeed : c.creepSpeed) * h.creepMul;
+  }
+
+  /** Множитель скорости бега на высоте y: у кромки вязкой стихии ноги вязнут. */
+  dragAt(y: number): number {
+    const suction = this.profile.suction;
+    if (suction >= 1 || !this.revealed) return 1;
+    const above = this.y - y;
+    if (above > C.CHASE_SUCTION_RANGE || above < -40) return 1;
+    return suction;
   }
 
   private nextPhase(): ChaseEvent {
     if (this.phase === 0) {
       this.phase = 1;
       this.revealed = true;
-      this.timer = C.CHASE_WARN_TIME;
+      this.timer = TUNING.chase.warnTime;
       this.touched = false;
       this.rumbleTimer = 0;
       return 'warn';
     }
     if (this.phase === 1) {
       this.phase = 2;
-      this.timer = this.lerp(C.CHASE_SURGE_TIME);
+      this.timer = this.surgeTime();
       sfx.surge();
       return 'surge';
     }
     this.phase = 0;
-    this.timer = this.lerp(C.CHASE_CALM_TIME);
+    this.timer = this.lerp(TUNING.chase.calmTime) * this.profile.calmTimeMul;
     this.streak = this.touched ? 0 : Math.min(C.CHASE_MAX_STREAK, this.streak + 1);
     return 'calm';
   }
@@ -189,7 +212,7 @@ export class Chase {
     g.clear();
     if (!this.revealed) return;
     const below = this.y - camBottom;
-    const near = Phaser.Math.Clamp(1 - below / (C.CHASE_MAX_LAG + 160), 0, 1);
+    const near = Phaser.Math.Clamp(1 - below / (TUNING.chase.maxLag + 160), 0, 1);
     const pulse = this.phase === 0 ? 0.35 : 0.65 + Math.sin(this.time * (this.phase === 2 ? 14 : 9)) * 0.35;
     const alpha = near * pulse * (this.phase === 0 ? 0.35 : 0.8);
     if (alpha <= 0.01) return;

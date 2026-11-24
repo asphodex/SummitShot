@@ -1056,7 +1056,8 @@ export class GameScene extends Phaser.Scene {
       const pool = this.poolAt(p.x, p.y);
       const speed = C.PLAYER_BASE_SPEED * run.speedMul
         * (p.crouch ? C.CROUCH_SPEED_MUL : 1)
-        * (pool ? C.POOL_SLOW_MUL : 1);
+        * (pool ? C.POOL_SLOW_MUL : 1)
+        * (this.chase ? this.chase.dragAt(p.y) : 1);
       const k = Math.min(1, dt * C.PLAYER_ACCEL);
       p.vx += (move.x * speed - p.vx) * k;
       p.vy += (move.y * speed - p.vy) * k;
@@ -2132,15 +2133,27 @@ export class GameScene extends Phaser.Scene {
     if (event === 'surge') this.splashChase(chase, 24);
     if (event === 'calm') this.onWaveEnd(chase);
     if (chase.phase === 2 && Math.random() < dt * 25) this.splashChase(chase, 1);
+    if (chase.phase === 2 && Math.random() < dt * chase.profile.debris) this.throwDebris(chase);
 
     const p = this.player;
     if (p.y > chase.surfaceAt(p.x) - 4) {
       // Перекат сквозь кромку — честный уход от удара, серия не сбрасывается.
       if (p.roll <= 0) chase.touched = true;
-      this.hurtPlayer(Math.round(this.run.maxHp * C.CHASE_HIT_FRACTION), p.x, p.y + 60);
+      this.hurtPlayer(Math.round(this.run.maxHp * TUNING.chase.hit), p.x, p.y + 60);
     }
     this.drownInChase(chase);
     chase.draw(camBottom);
+  }
+
+  /** Ком (снег, камень, лава) вылетает из кромки вперёд — уворачиваться прямо на бегу. */
+  private throwDebris(chase: Chase): void {
+    const cam = this.cameras.main;
+    const x = Phaser.Math.Clamp(this.player.x + Phaser.Math.Between(-260, 260), cam.scrollX + 40, cam.scrollX + this.worldViewW() - 40);
+    // Если стихия ещё под экраном — ком вылетает из-за нижнего края.
+    const y = Math.min(chase.surfaceAt(x) - 10, cam.scrollY + this.worldViewH() + 30);
+    this.fireShot(x, y, -Math.PI / 2 + Phaser.Math.FloatBetween(-0.35, 0.35), Phaser.Math.Between(240, 320), false);
+    this.chunks.particleTint = chase.edgeColor;
+    this.chunks.explode(5, x, y);
   }
 
   /** Брызги по кромке стихии в пределах экрана. */
@@ -2160,7 +2173,7 @@ export class GameScene extends Phaser.Scene {
       this.popText(p.x, p.y - 60, 'Задело волной · серия сброшена', '#ffb0a0', 16);
       return;
     }
-    const xp = this.run.xpNeeded * C.CHASE_REWARD_FRACTION * chase.streak;
+    const xp = this.run.xpNeeded * TUNING.chase.rewardFraction * chase.streak;
     const count = 4 + chase.streak * 2;
     for (let i = 0; i < count; i++) this.spawnOrb(p.x, p.y - 30, xp / count);
     sfx.waveClear(chase.streak);

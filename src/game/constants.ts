@@ -285,6 +285,23 @@ export const CHASE_REWARD_FRACTION = 0.12;
 export const CHASE_MAX_STREAK = 3;
 /** На уровне-погоне врагов меньше — чтобы бег не превращался в затор. */
 export const CHASE_ENEMY_MUL = 0.75;
+/** Уровень-погоня длиннее обычного — чтобы волн было больше. */
+export const CHASE_LENGTH_MUL = 1.35;
+/**
+ * Профиль каждой стихии — множители к общим числам погони выше:
+ * speedMul — скорость волны, surgeTimeMul — длина волны, calmTimeMul — длина затишья,
+ * creepMul — как быстро ползёт в затишье, suction — замедление бега у кромки (1 — нет),
+ * debris — сколько комьев в секунду стихия швыряет вперёд во время волны (0 — нет).
+ */
+export const CHASE_HAZARDS = {
+  tide: { speedMul: 1, surgeTimeMul: 1, calmTimeMul: 1, creepMul: 1, suction: 1, debris: 0 },
+  flood: { speedMul: 1.2, surgeTimeMul: 1.5, calmTimeMul: 0.75, creepMul: 1.6, suction: 0.7, debris: 0 },
+  avalanche: { speedMul: 1.3, surgeTimeMul: 1.4, calmTimeMul: 0.7, creepMul: 1.8, suction: 1, debris: 1.8 },
+  sandstorm: { speedMul: 1.15, surgeTimeMul: 1.2, calmTimeMul: 0.85, creepMul: 1.3, suction: 0.85, debris: 0.8 },
+  lava: { speedMul: 1.2, surgeTimeMul: 1.3, calmTimeMul: 0.8, creepMul: 1.5, suction: 1, debris: 1.2 },
+};
+/** На каком расстоянии над кромкой действует засасывание (suction). */
+export const CHASE_SUCTION_RANGE = 150;
 
 // --- Обучение (уровень 0) --------------------------------------------------------
 

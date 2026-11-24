@@ -3,7 +3,6 @@ import type { Temperature } from './daycycle';
 import {
   BOSS_EVERY,
   BOSS_LEVEL_LENGTH,
-  CHASE_ENEMY_MUL,
   CHASE_SLOT,
   LEVEL_MAX_LENGTH,
   LEVEL_MIN_LENGTH,
@@ -11,6 +10,7 @@ import {
   TUTORIAL_LENGTH,
 } from './constants';
 import { ALL_ENEMY_KINDS, ENEMY_CLASSES, ENEMY_DEFS } from './enemies';
+import { TUNING } from './tuning';
 
 export type EnemyKind =
   | 'crab' | 'gnat' | 'spitter' | 'bat' | 'turret' | 'charger' | 'bomber'
@@ -225,14 +225,15 @@ export function planLevel(season: number, level: number, seed: string): LevelPla
   const isChase = isChaseLevel(level);
 
   const baseLength = Phaser.Math.Linear(LEVEL_MIN_LENGTH, LEVEL_MAX_LENGTH * 0.85, progress);
-  const length = isTutorial ? TUTORIAL_LENGTH : isBoss
+  const normalLength = isTutorial ? TUTORIAL_LENGTH : isBoss
     ? BOSS_LEVEL_LENGTH
     : Phaser.Math.Clamp(Math.round(baseLength + rng.between(-450, 600)), LEVEL_MIN_LENGTH, LEVEL_MAX_LENGTH);
+  const length = isChase ? Math.round(normalLength * TUNING.chase.lengthMul) : normalLength;
 
   const perThousand = 3.4 + progress * 2.6;
   // rng трогаем в том же порядке, что и раньше, — раскладки старых уровней не меняются.
   const baseCount = isTutorial || isBoss ? 0 : Math.round((length / 1000) * perThousand) + rng.between(0, 2);
-  const enemyCount = isTutorial ? 0 : isBoss ? 4 : isChase ? Math.round(baseCount * CHASE_ENEMY_MUL) : baseCount;
+  const enemyCount = isTutorial ? 0 : isBoss ? 4 : isChase ? Math.round(baseCount * TUNING.chase.enemyMul) : baseCount;
   const style = isBoss || isTutorial ? 'open' : layoutStyleFor(season, level, seed);
 
   return {

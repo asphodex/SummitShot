@@ -28,6 +28,28 @@ export const TUNING = {
     bossHpBoostLast: C.BOSS_HP_BOOST_LAST,
     finalBossHpMul: C.FINAL_BOSS_HP_MUL,
   },
+  /** Уровень-погоня: общие числа и профиль каждой стихии. Пары [a, b] — начало и конец сезона. */
+  chase: {
+    calmTime: [...C.CHASE_CALM_TIME],
+    warnTime: C.CHASE_WARN_TIME,
+    surgeTime: [...C.CHASE_SURGE_TIME],
+    firstCalm: C.CHASE_FIRST_CALM,
+    creepSpeed: C.CHASE_CREEP_SPEED,
+    warnSpeed: C.CHASE_WARN_SPEED,
+    surgeSpeed: [...C.CHASE_SURGE_SPEED],
+    maxLag: C.CHASE_MAX_LAG,
+    hit: C.CHASE_HIT_FRACTION,
+    rewardFraction: C.CHASE_REWARD_FRACTION,
+    enemyMul: C.CHASE_ENEMY_MUL,
+    lengthMul: C.CHASE_LENGTH_MUL,
+    hazards: {
+      tide: { ...C.CHASE_HAZARDS.tide },
+      flood: { ...C.CHASE_HAZARDS.flood },
+      avalanche: { ...C.CHASE_HAZARDS.avalanche },
+      sandstorm: { ...C.CHASE_HAZARDS.sandstorm },
+      lava: { ...C.CHASE_HAZARDS.lava },
+    },
+  },
   /** Боссы: окно для наказания, награда за мастерство и механика каждого босса. */
   bosses: {
     guardDamageMul: C.BOSS_GUARD_DAMAGE_MUL,
@@ -63,7 +85,7 @@ export const TUNING = {
 
 /** Эти значения не могут быть нулём: на них делим или от них зависит сила врага. */
 const MUST_BE_POSITIVE = new Set([
-  'phaseDuration', 'levelsPerUpgrade', 'warm', 'cold',
+  'phaseDuration', 'levelsPerUpgrade', 'warm', 'cold', 'warnTime', 'lengthMul', 'speedMul', 'surgeTimeMul', 'calmTimeMul',
   'attacksPerRest', 'bonusChoices', 'hpMul', 'riseTime', 'sinkTime', 'shiftTime', 'islands', 'eggHatch', 'emergeDelay', 'budShotInterval',
 ]);
 
