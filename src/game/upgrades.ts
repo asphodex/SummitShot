@@ -137,7 +137,7 @@ export function offensePower(run: RunState): number {
     * run.burst
     * (run.spread ? SPREAD_POWER : 1)
     * (run.ring ? RING_POWER : 1)
-    * (1 + run.orbit * 0.12)
+    * (1 + run.orbit * 0.25)
     * (1 + run.critChance)
     * abilities;
 }
@@ -187,8 +187,8 @@ export const UPGRADES: Choice<UpgradeId>[] = [
     apply: (r) => { r.ring = true; },
   },
   {
-    id: 'orbit', icon: '◎', title: 'Орбита', color: 0xffe07f,
-    desc: '+1 стрела кружит вокруг: ранит врагов и сбивает снаряды',
+    id: 'orbit', icon: '➳', title: 'Стрелы-ласточки', color: 0xffe07f,
+    desc: '+1 стрела сама носится от врага к врагу; без врагов кружит рядом и сбивает снаряды',
     canTake: (r) => r.orbit < MAX_ORBIT,
     apply: (r) => { r.orbit += 1; },
   },

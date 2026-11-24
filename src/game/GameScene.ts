@@ -79,6 +79,17 @@ interface Orb {
   value: number; age: number; sprite: Img; shadow: Img;
 }
 
+/** Стрела-ласточка: летает сама, с инерцией. */
+interface Swallow {
+  x: number; y: number; vx: number; vy: number;
+  sprite: Img;
+  target: Enemy | null;
+  /** Последний, кого ударила, — следующей выбирает другого, если есть. */
+  last: Enemy | null;
+  /** Сидит на орбите (точно следует за своим местом вокруг героя). */
+  docked: boolean;
+}
+
 interface Blast { x: number; y: number; r: number; timer: number; delay: number; ring: Img; fill: Img; power: number }
 
 interface Player {
@@ -91,7 +102,7 @@ interface Player {
   aim: number; squash: number; walk: number; dustTimer: number;
   sprite: Img; shadow: Img; bow: Img;
   // Активная броня и пассивки.
-  orbitAngle: number; orbitSprites: Img[];
+  orbitAngle: number; swallows: Swallow[];
   // Анимация лука: угол на экране, отдача после выстрела, натяжение и стрела на тетиве.
   bowAngle: number; bowKick: number; bowDraw: number; nocked: Img;
   shieldReady: boolean; shieldTimer: number; shieldRing: Img;
@@ -690,7 +701,7 @@ export class GameScene extends Phaser.Scene {
       shadow: this.add.image(x, y, 'shadow').setScale(0.55).setDepth(C.DEPTH.shadow),
       sprite: this.add.image(x, y, 'player').setOrigin(0.5, 0.9),
       bow: this.add.image(x, y, 'bow').setOrigin(0.25, 0.5),
-      orbitAngle: 0, orbitSprites: [],
+      orbitAngle: 0, swallows: [],
       bowAngle: -Math.PI / 2, bowKick: 0, bowDraw: 0,
       nocked: this.add.image(x, y, 'arrow').setOrigin(0.85, 0.5).setVisible(false),
       shieldReady: this.run.shield > 0, shieldTimer: 0,
@@ -1569,35 +1580,111 @@ export class GameScene extends Phaser.Scene {
     if (this.has('lightning')) this.updateLightning(dt);
   }
 
-  /** Стрелы-спутники: кружат вокруг героя, ранят врагов и сбивают вражеские снаряды. */
+  /**
+   * Стрелы-ласточки: сами носятся от врага к врагу с инерцией (виражи, петли),
+   * ранят всех, через кого пролетают, и сбивают вражеские снаряды. Без врагов — возвращаются на орбиту.
+   */
   private updateOrbit(dt: number): void {
     const p = this.player;
     const n = this.run.orbit;
-    while (p.orbitSprites.length < n) p.orbitSprites.push(this.add.image(p.x, p.y, 'arrow').setOrigin(0.5));
+    while (p.swallows.length < n) {
+      p.swallows.push({
+        x: p.x, y: p.y, vx: 0, vy: 0, target: null, last: null, docked: true,
+        sprite: this.add.image(p.x, p.y, 'arrow').setOrigin(0.5),
+      });
+    }
     if (n === 0) return;
-
     p.orbitAngle += C.ORBIT_SPEED * dt;
-    p.orbitSprites.forEach((sprite, i) => {
+    p.swallows.forEach((s, i) => {
       const a = p.orbitAngle + (i / n) * Math.PI * 2;
-      const x = p.x + Math.cos(a) * C.ORBIT_RADIUS;
-      const y = p.y + Math.sin(a) * C.ORBIT_RADIUS * 0.75;
-      sprite.setPosition(x, y - ARROW_HEIGHT).setRotation(a + Math.PI / 2).setDepth(C.DEPTH.world + y);
-
-      for (const e of this.enemies) {
-        if (e.dead || !e.awake || isHidden(e) || isShielded(e)) continue;
-        if (Math.hypot(e.x - x, e.y - y) > e.radius + 8) continue;
-        if (this.levelTime - (this.orbitHitAt.get(e) ?? -99) < C.ORBIT_HIT_COOLDOWN) continue;
-        this.orbitHitAt.set(e, this.levelTime);
-        this.hitEnemy(e, C.ORBIT_DAMAGE * this.run.damageMul, Math.cos(a), Math.sin(a));
-      }
-      for (const s of this.shots) {
-        if (s.high || s.life <= 0 || Math.hypot(s.x - x, s.y - y) > 16) continue;
-        s.life = 0;
-        this.run.stats.dodges += 1;
-        this.sparks.particleTint = 0xffe07f;
-        this.sparks.explode(4, s.x, s.y - 8);
-      }
+      const slotX = p.x + Math.cos(a) * C.ORBIT_RADIUS;
+      const slotY = p.y + Math.sin(a) * C.ORBIT_RADIUS * 0.75;
+      this.steerSwallow(s, slotX, slotY, dt);
+      this.swallowHits(s);
+      const angle = s.docked ? a + Math.PI / 2 : Math.atan2(s.vy, s.vx);
+      s.sprite.setPosition(s.x, s.y - ARROW_HEIGHT).setRotation(angle).setDepth(C.DEPTH.world + s.y);
+      if (!s.docked && this.game.loop.frame % 2 === 0) this.arrowTrail.emitParticleAt(s.x, s.y - ARROW_HEIGHT, 1);
     });
+  }
+
+  /** Цель ласточки: ближайший к ней враг рядом с героем, по возможности не тот, кого она только что ударила. */
+  private pickSwallowTarget(s: Swallow): Enemy | null {
+    const p = this.player;
+    let best: Enemy | null = null;
+    let bestD = Infinity;
+    for (const e of this.enemies) {
+      if (e.dead || !e.awake || isHidden(e) || isShielded(e)) continue;
+      if (Math.hypot(e.x - p.x, e.y - p.y) > C.SWALLOW_HUNT_RANGE) continue;
+      const d = Math.hypot(e.x - s.x, e.y - s.y) + (e === s.last ? 400 : 0);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private steerSwallow(s: Swallow, slotX: number, slotY: number, dt: number): void {
+    const p = this.player;
+    const t = s.target;
+    const lost = !t || t.dead || isHidden(t) || Math.hypot(t.x - p.x, t.y - p.y) > C.SWALLOW_HUNT_RANGE * 1.3;
+    if (lost) s.target = this.pickSwallowTarget(s);
+
+    if (s.target) {
+      s.docked = false;
+      // Поворот с ограниченным ускорением, а не прямой полёт: на скорости ласточка
+      // проскакивает цель и закладывает вираж, но всегда к ней сходится (не кружит вечно).
+      const dx = s.target.x - s.x;
+      const dy = s.target.y - s.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const steerX = (dx / d) * C.SWALLOW_MAX_SPEED - s.vx;
+      const steerY = (dy / d) * C.SWALLOW_MAX_SPEED - s.vy;
+      const steer = Math.hypot(steerX, steerY) || 1;
+      const k = Math.min(1, (C.SWALLOW_ACCEL * dt) / steer);
+      s.vx += steerX * k;
+      s.vy += steerY * k;
+    } else if (s.docked) {
+      s.vx = (slotX - s.x) / Math.max(dt, 1e-3);
+      s.vy = (slotY - s.y) / Math.max(dt, 1e-3);
+      s.x = slotX;
+      s.y = slotY;
+      return;
+    } else {
+      // Возврат на орбиту пружиной: подлетает, чуть проскакивает и садится.
+      s.vx += ((slotX - s.x) * C.SWALLOW_RETURN_K - s.vx * C.SWALLOW_RETURN_DAMP) * dt;
+      s.vy += ((slotY - s.y) * C.SWALLOW_RETURN_K - s.vy * C.SWALLOW_RETURN_DAMP) * dt;
+      if (Math.hypot(slotX - s.x, slotY - s.y) < 14 && Math.hypot(s.vx - p.vx, s.vy - p.vy) < 220) s.docked = true;
+    }
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+  }
+
+  private swallowHits(s: Swallow): void {
+    for (const e of this.enemies) {
+      if (e.dead || !e.awake || isHidden(e) || isShielded(e)) continue;
+      if (Math.hypot(e.x - s.x, e.y - s.y) > e.radius + 8) continue;
+      if (this.levelTime - (this.orbitHitAt.get(e) ?? -99) < C.ORBIT_HIT_COOLDOWN) continue;
+      this.orbitHitAt.set(e, this.levelTime);
+      const speed = Math.hypot(s.vx, s.vy) || 1;
+      this.hitEnemy(e, C.ORBIT_DAMAGE * this.run.damageMul, s.vx / speed, s.vy / speed);
+      if (e === s.target) {
+        // Ударила цель — летит к следующей, а лёгкий боковой толчок даёт пируэт.
+        s.last = e;
+        s.target = null;
+        const side = Math.random() < 0.5 ? 1 : -1;
+        const nx = -s.vy / speed;
+        const ny = s.vx / speed;
+        s.vx += nx * side * 260;
+        s.vy += ny * side * 260;
+      }
+    }
+    for (const shot of this.shots) {
+      if (shot.high || shot.life <= 0 || Math.hypot(shot.x - s.x, shot.y - s.y) > 16) continue;
+      shot.life = 0;
+      this.run.stats.dodges += 1;
+      this.sparks.particleTint = 0xffe07f;
+      this.sparks.explode(4, shot.x, shot.y - 8);
+    }
   }
 
   private shieldCooldown(): number {
@@ -2604,7 +2691,7 @@ export class GameScene extends Phaser.Scene {
     this.climbing = true;
     p.bow.setVisible(false);
     p.nocked.setVisible(false);
-    p.orbitSprites.forEach((s) => s.setVisible(false));
+    p.swallows.forEach((s) => s.sprite.setVisible(false));
     p.shieldRing.setVisible(false);
     p.sprite.setRotation(0).setScale(1).setDepth(C.DEPTH.overlay - 7.5);
     this.tweens.add({ targets: p.shadow, alpha: 0, duration: 800 });
@@ -2723,7 +2810,7 @@ export class GameScene extends Phaser.Scene {
     const body = `здоровье ${Math.ceil(r.hp)}/${r.maxHp} · выносливость ${r.maxStamina}`
       + (r.speedMul > 1 ? ` · скорость ${pct(r.speedMul)}` : '');
     const armor = [
-      r.orbit > 0 ? `орбита ×${r.orbit}` : '',
+      r.orbit > 0 ? `ласточки ×${r.orbit}` : '',
       r.shield > 0 ? `щит ур. ${r.shield}` : '',
       r.thorns > 0 ? `шипы ур. ${r.thorns}` : '',
       r.critChance > 0 ? `крит ${Math.round(r.critChance * 100)}%` : '',

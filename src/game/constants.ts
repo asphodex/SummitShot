@@ -92,9 +92,19 @@ export const RING_UNLOCK_LEVEL = 7;
 export const MAX_ORBIT = 4;
 export const ORBIT_RADIUS = 46;
 export const ORBIT_SPEED = 3.2;
-export const ORBIT_DAMAGE = 7;
+export const ORBIT_DAMAGE = 8;
+/**
+ * Стрелы-ласточки (усиление "orbit"): носятся от врага к врагу в этом радиусе от героя,
+ * разгоняются с ускорением SWALLOW_ACCEL до SWALLOW_MAX_SPEED; инерция даёт виражи и петли.
+ * Без врагов возвращаются на орбиту пружиной (жёсткость и затухание).
+ */
+export const SWALLOW_HUNT_RANGE = 460;
+export const SWALLOW_ACCEL = 2300;
+export const SWALLOW_MAX_SPEED = 620;
+export const SWALLOW_RETURN_K = 38;
+export const SWALLOW_RETURN_DAMP = 9;
 /** Пауза между ударами одной орбитальной стрелы по одному врагу. */
-export const ORBIT_HIT_COOLDOWN = 0.45;
+export const ORBIT_HIT_COOLDOWN = 0.7;
 /** Перезарядка щита в секундах по уровню щита (1, 2, 3). */
 export const SHIELD_COOLDOWNS = [12, 9, 6];
 export const THORNS_DAMAGE = 12;
