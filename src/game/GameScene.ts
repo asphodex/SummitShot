@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import * as C from './constants';
 import { Chase } from './chase';
 import { LavaFlood } from './lavaflood';
+import { Terrain } from './terrain';
 import { showChoice } from './choice';
 import { bossDamageMul, bossDeflects, bossHpMul, isBossStunned, stunBoss } from './bosses';
 import {
@@ -107,6 +108,8 @@ interface Player {
   bowAngle: number; bowKick: number; bowDraw: number; nocked: Img;
   shieldReady: boolean; shieldTimer: number; shieldRing: Img;
   lightningTimer: number; secondWindUsed: boolean;
+  /** Карабкается по скальной стене: медленно, тратит выносливость, не стреляет. */
+  onWall: boolean;
 }
 
 /** Как враг получил урон — от этого зависят эффекты. */
@@ -209,6 +212,8 @@ export class GameScene extends Phaser.Scene {
   private heli: { body: Img; rotor: Img; shadow: Img; ladder: Phaser.GameObjects.Graphics; chop: number } | null = null;
   /** Эффекты босса поверх спрайта (панцирь краба и т.п.). */
   private bossFx: Phaser.GameObjects.Graphics | null = null;
+  /** Скалы, стены для карабканья и прочая местность вылазки. */
+  private terrain!: Terrain;
   /** Лава на арене финального босса во второй фазе. */
   private lava: LavaFlood | null = null;
   /** Стихия уровня-погони (null — обычный уровень). */
@@ -340,6 +345,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.buildCliffs();
+    this.terrain = new Terrain(this, this.layout, b);
 
     for (const o of this.layout.obstacles) {
       if (o.kind === 'ice') {
@@ -707,6 +713,7 @@ export class GameScene extends Phaser.Scene {
       shieldReady: this.run.shield > 0, shieldTimer: 0,
       shieldRing: this.add.image(x, y, 'ring').setTint(0x7fd8ff).setScale(0.5).setAlpha(0),
       lightningTimer: C.LIGHTNING_INTERVAL, secondWindUsed: false,
+      onWall: false,
     };
   }
 
@@ -1047,8 +1054,12 @@ export class GameScene extends Phaser.Scene {
     p.invuln -= dt;
     p.staminaDelay -= dt;
 
+    const wall = p.roll > 0 ? null : this.terrain.climbAt(p.x, p.y);
+    p.onWall = !!wall;
     if (p.roll > 0) {
       this.updateRoll(dt);
+    } else if (wall) {
+      this.updateClimb(dt, move, wall);
     } else {
       p.crouch = this.keys.crouch.isDown || this.keys.crouch2.isDown || pointer.rightButtonDown() || !!this.touch?.crouching;
       if (Phaser.Input.Keyboard.JustDown(this.keys.roll) || touchRoll) this.tryRoll(move.x, move.y);
@@ -1085,6 +1096,29 @@ export class GameScene extends Phaser.Scene {
     this.collidePlayer();
   }
 
+  /** На стене: медленно, без переката и приседа; выносливость тает, на нуле — срыв вниз. */
+  private updateClimb(dt: number, move: { x: number; y: number }, wall: { x: number; y: number; w: number; h: number }): void {
+    const p = this.player;
+    p.crouch = false;
+    const speed = C.PLAYER_BASE_SPEED * this.run.speedMul * C.CLIMB_SPEED_MUL;
+    const k = Math.min(1, dt * C.PLAYER_ACCEL);
+    p.vx += (move.x * speed - p.vx) * k;
+    p.vy += (move.y * speed - p.vy) * k;
+    p.stamina -= C.CLIMB_STAMINA_DRAIN * dt;
+    p.staminaDelay = C.STAMINA_REGEN_DELAY;
+    p.walk += dt * Math.hypot(p.vx, p.vy) * 0.08;
+    if (Math.random() < dt * 4) this.dust.emitParticleAt(p.x + Phaser.Math.Between(-8, 8), p.y, 1);
+    if (p.stamina > 0) return;
+    // Сил не осталось — срывается к подножию стены.
+    p.stamina = 0;
+    p.y = wall.y + wall.h + C.PLAYER_RADIUS + 8;
+    p.vx = 0;
+    p.vy = 160;
+    this.dust.explode(10, p.x, p.y);
+    this.popText(p.x, p.y - 50, 'Сорвался!', '#ffb0a0', 20);
+    this.hurtPlayer(Math.round(this.run.maxHp * C.CLIMB_FALL_HIT));
+  }
+
   private tryRoll(mx: number, my: number): void {
     const p = this.player;
     const cost = C.ROLL_COST * (this.has('lightRoll') ? C.LIGHT_ROLL_COST_MUL : 1);
@@ -1113,6 +1147,8 @@ export class GameScene extends Phaser.Scene {
   private updateRoll(dt: number): void {
     const p = this.player;
     p.roll -= dt;
+    // Перекатом стену не перепрыгнуть — на ней перекат обрывается.
+    if (this.terrain.climbAt(p.x, p.y)) p.roll = 0;
     const t = 1 - p.roll / C.ROLL_DURATION;
     const speed = C.ROLL_SPEED * (1 - t * 0.55);
     p.vx = p.rollDx * speed;
@@ -1158,6 +1194,7 @@ export class GameScene extends Phaser.Scene {
     const p = this.player;
     const r = this.playerRadius();
     this.pushOutOfObstacles(p, r);
+    this.terrain.pushOut(p, r);
 
     if (!p.crouch && p.roll <= 0) {
       for (const beam of this.beams) this.pushOutOfBeam(p, r, beam);
@@ -1362,6 +1399,11 @@ export class GameScene extends Phaser.Scene {
   private updateShooting(dt: number): void {
     const p = this.player;
     p.fireCooldown -= dt;
+    // На стене руки заняты.
+    if (p.onWall) {
+      p.burstLeft = 0;
+      return;
+    }
 
     if (p.burstLeft > 0) {
       p.burstTimer -= dt;
@@ -1854,6 +1896,7 @@ export class GameScene extends Phaser.Scene {
 
   private collideEnemy(e: Enemy): void {
     if (!e.flying && this.pushOutOfObstacles(e, e.radius * 0.8)) e.bumped = true;
+    if (!e.flying && this.terrain.pushOut(e, e.radius * 0.8)) e.bumped = true;
     const minX = this.layout.minX + e.radius * 0.5;
     const maxX = this.layout.maxX - e.radius * 0.5;
     if (e.x < minX || e.x > maxX) {

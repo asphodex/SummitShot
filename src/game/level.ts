@@ -10,6 +10,7 @@ import {
   TUTORIAL_ROLL_BEAM_Y,
 } from './constants';
 import { ENEMY_DEFS } from './enemies';
+import { addTerrain } from './features';
 import type { EnemyKind, LayoutStyle, LevelPlan } from './season';
 
 /** Раскладка уровня — только данные, без графики. */
@@ -43,6 +44,20 @@ export interface SpawnSpot {
   y: number;
 }
 
+/** Прямоугольник: x, y — левый верхний угол. */
+export interface RectSpot {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Полоса по высоте, занятая участком местности, — обычные камни и озёра туда не ставятся. */
+export interface Band {
+  top: number;
+  bottom: number;
+}
+
 export interface Arena {
   top: number;
   bottom: number;
@@ -60,6 +75,13 @@ export interface Layout {
   spawns: SpawnSpot[];
   decals: { x: number; y: number; variant: number }[];
   arena: Arena | null;
+  /** Скалы (уступы, хребты): сквозь них не пройти, но стрелы и снаряды пролетают над ними. */
+  walls: RectSpot[];
+  /** Скальные стены, по которым можно карабкаться (тратит выносливость). */
+  climbs: RectSpot[];
+  /** Пологие подъёмы — только картинка, проход в обход уступа. */
+  ramps: RectSpot[];
+  bands: Band[];
 }
 
 type Rng = Phaser.Math.RandomDataGenerator;
@@ -91,6 +113,10 @@ export function generateLayout(plan: LevelPlan): Layout {
     spawns: [],
     decals: [],
     arena: null,
+    walls: [],
+    climbs: [],
+    ramps: [],
+    bands: [],
   };
 
   if (plan.isTutorial) return tutorialLayout(layout, rng, plan.length);
@@ -100,6 +126,8 @@ export function generateLayout(plan: LevelPlan): Layout {
   const style = plan.layoutStyle;
 
   if (plan.isBoss) addArena(layout, plan.biome.id.replace(/^dusk-/, '') === 'alpine');
+  // Сначала участки местности (уступы, ворота...), потом всё остальное — в промежутках между ними.
+  addTerrain(layout, rng, plan, top, bottom);
 
   addPools(layout, rng, top, bottom, STYLE_POOLS[style]);
   addBeams(layout, rng, top, bottom, plan.level, STYLE_BEAMS[style]);
@@ -148,6 +176,7 @@ function addPools(layout: Layout, rng: Rng, top: number, bottom: number, perThou
       rx: rng.between(70, 115),
       ry: rng.between(38, 58),
     };
+    if (inBand(layout, pool.y, pool.ry + 30)) continue;
     // Озёра не накладываются друг на друга.
     const overlaps = layout.pools.some((p) =>
       Math.abs(p.x - pool.x) < p.rx + pool.rx + POOL_GAP && Math.abs(p.y - pool.y) < p.ry + pool.ry + POOL_GAP);
@@ -166,17 +195,24 @@ function inPool(layout: Layout, x: number, y: number, r: number): boolean {
   });
 }
 
-/** Низкие брёвна — под ними нужно присесть или перекатиться. */
+/** Низкие брёвна во всю ширину прохода — обойти нельзя, только присесть или перекатиться. */
 function addBeams(layout: Layout, rng: Rng, top: number, bottom: number, level: number, mul: number): void {
   for (let y = bottom - 300; y > top + 100; y -= rng.between(600, 1200)) {
     if (rng.frac() > (0.25 + level * 0.015) * mul) continue;
-    const len = rng.between(260, 440);
-    const side = rng.between(0, 2);
-    const x1 = side === 0 ? layout.minX - 20 : side === 1 ? layout.maxX - len + 20 : GAME_WIDTH / 2 - len / 2;
-    const overPool = layout.pools.some((p) => p.x + p.rx > x1 - 20 && p.x - p.rx < x1 + len + 20 && Math.abs(p.y - y) < p.ry + 40);
+    if (inBand(layout, y, 120)) continue;
+    const overPool = layout.pools.some((p) => Math.abs(p.y - y) < p.ry + 40);
     if (overPool) continue;
-    layout.beams.push({ x1, x2: x1 + len, y });
+    layout.beams.push({ x1: layout.minX - 30, x2: layout.maxX + 30, y });
   }
+}
+
+/** Высота y попадает в полосу участка местности (с запасом margin). */
+export function inBand(layout: Layout, y: number, margin = 0): boolean {
+  return layout.bands.some((b) => y > b.top - margin && y < b.bottom + margin);
+}
+
+function inRect(r: RectSpot, x: number, y: number, margin: number): boolean {
+  return x > r.x - margin && x < r.x + r.w + margin && y > r.y - margin && y < r.y + r.h + margin;
 }
 
 function nearBeam(layout: Layout, y: number, margin: number): boolean {
@@ -191,7 +227,7 @@ function pushRock(layout: Layout, rng: Rng, x: number, y: number, scale: number)
 /** "Стены": поперечные ряды камней с 1–2 проходами. */
 function addWalls(layout: Layout, rng: Rng, top: number, bottom: number): void {
   for (let y = bottom - 200; y > top + 80; y -= rng.between(420, 560)) {
-    if (nearBeam(layout, y, 90)) continue;
+    if (nearBeam(layout, y, 90) || inBand(layout, y, 60)) continue;
     const gaps = rng.frac() < 0.5 ? 1 : 2;
     const gapXs = Array.from({ length: gaps }, () => rng.between(layout.minX + 80, layout.maxX - 80));
     for (let x = layout.minX + 10; x <= layout.maxX - 10; x += 44) {
@@ -206,7 +242,7 @@ function addCanyon(layout: Layout, rng: Rng, top: number, bottom: number): void 
   const phase = rng.frac() * Math.PI * 2;
   const mid = (layout.minX + layout.maxX) / 2;
   for (let y = bottom; y > top; y -= 58) {
-    if (nearBeam(layout, y, 50)) continue;
+    if (nearBeam(layout, y, 50) || inBand(layout, y, 30)) continue;
     const cx = mid + Math.sin(y / 380 + phase) * 170;
     const half = 150 + Math.sin(y / 230) * 40;
     for (const side of [-1, 1]) {
@@ -227,6 +263,7 @@ function addCanyon(layout: Layout, rng: Rng, top: number, bottom: number): void 
 /** "Рощи": плотные группы деревьев и камней с открытыми полянами между ними. */
 function addGroves(layout: Layout, rng: Rng, top: number, bottom: number): void {
   for (let y = bottom - 100; y > top + 60; y -= rng.between(300, 450)) {
+    if (inBand(layout, y, 90)) continue;
     const cx = rng.between(layout.minX + 110, layout.maxX - 110);
     const members = rng.between(4, 7);
     for (let i = 0, tries = 0; i < members && tries < 30; tries++) {
@@ -282,6 +319,7 @@ function placeEnemy(layout: Layout, rng: Rng, kind: EnemyKind, x0: number, y0: n
     const x = Phaser.Math.Clamp(x0 + rng.between(-40, 40) * tries, layout.minX + 30, layout.maxX - 30);
     const y = y0 + rng.between(-30, 30) * tries;
     if (layout.obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < o.r + 40)) continue;
+    if ([...layout.walls, ...layout.climbs].some((r) => inRect(r, x, y, 36))) continue;
     for (let i = 0; i < pack; i++) {
       const a = (i / pack) * Math.PI * 2;
       layout.spawns.push({ kind, x: x + (pack > 1 ? Math.cos(a) * 26 : 0), y: y + (pack > 1 ? Math.sin(a) * 20 : 0) });
@@ -301,7 +339,7 @@ function addDecals(layout: Layout, rng: Rng, length: number): void {
 }
 
 function isFree(layout: Layout, x: number, y: number, r: number): boolean {
-  if (inPool(layout, x, y, r)) return false;
+  if (inPool(layout, x, y, r) || inBand(layout, y, r + 20)) return false;
   const wallGapLeft = x - r - layout.minX;
   const wallGapRight = layout.maxX - (x + r);
   if ((wallGapLeft > 0 && wallGapLeft < PASS_GAP) || (wallGapRight > 0 && wallGapRight < PASS_GAP)) return false;
