@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import {
+  MAGNET_MUL,
   MAX_BURST,
   MAX_ORBIT,
   PLAYER_BASE_HP,
@@ -217,9 +218,9 @@ export const UPGRADES: Choice<UpgradeId>[] = [
   },
   {
     id: 'magnet', icon: '⊛', title: 'Магнит', color: 0x3fe0a8,
-    desc: 'Опыт притягивается с вдвое большего расстояния',
-    canTake: (r) => r.magnetMul < 2,
-    apply: (r) => { r.magnetMul = 2; },
+    desc: 'Опыт притягивается вдвое дальше — и по пути, и у флага, где остальное пропадает',
+    canTake: (r) => r.magnetMul < MAGNET_MUL,
+    apply: (r) => { r.magnetMul = MAGNET_MUL; },
   },
   {
     id: 'speed', icon: '»', title: 'Быстрые ноги', color: 0x5fd0ff,

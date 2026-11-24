@@ -111,6 +111,13 @@ export const ADRENALINE_STAMINA = 15;
 
 export const XP_MAGNET_RADIUS = 140;
 export const XP_PICKUP_RADIUS = 24;
+/**
+ * У флага опыт притягивается только с такого расстояния (× магнит), а не со всего уровня:
+ * то, что осталось далеко позади, пропадает. Поэтому опыт стоит собирать по пути.
+ */
+export const XP_EXIT_PULL_RADIUS = 220;
+/** Магнит: во сколько раз дальше притягивается опыт. */
+export const MAGNET_MUL = 2.2;
 /** В среднем одно усиление на столько уровней (если убивать всех). По умолчанию; перекрывается public/config.jsonc. */
 export const LEVELS_PER_UPGRADE = 0.7;
 

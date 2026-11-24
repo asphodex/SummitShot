@@ -2232,7 +2232,8 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  private updateOrbs(dt: number, magnetAll = false): void {
+  /** pull — с какого расстояния опыт летит к герою (по умолчанию обычный радиус × магнит). */
+  private updateOrbs(dt: number, pull = C.XP_MAGNET_RADIUS * this.run.magnetMul): void {
     const p = this.player;
     this.pickupStreakTimer -= dt;
     if (this.pickupStreakTimer <= 0) this.pickupStreak = 0;
@@ -2251,7 +2252,7 @@ export class GameScene extends Phaser.Scene {
       const dx = p.x - o.x;
       const dy = p.y - o.y;
       const d = Math.hypot(dx, dy);
-      if (o.age > 0.35 && (magnetAll || d < C.XP_MAGNET_RADIUS * this.run.magnetMul)) {
+      if (o.age > 0.35 && d < pull) {
         const pull = 340 + o.age * 300;
         o.vx += ((dx / d) * pull - o.vx) * Math.min(1, dt * 8);
         o.vy += ((dy / d) * pull - o.vy) * Math.min(1, dt * 8);
@@ -2449,7 +2450,9 @@ export class GameScene extends Phaser.Scene {
     p.crouch = false;
     p.roll = 0;
     this.updateArrows(dt);
-    this.updateOrbs(dt, true);
+    // После босса собираем всю добычу арены; на обычном уровне — только то, что рядом с флагом.
+    const bossLoot = !!this.boss?.dead;
+    this.updateOrbs(dt, bossLoot ? Infinity : C.XP_EXIT_PULL_RADIUS * this.run.magnetMul);
     this.syncPlayer(dt);
 
     if (this.exitTimer < EXIT_DURATION) return;
@@ -2536,7 +2539,7 @@ export class GameScene extends Phaser.Scene {
   private stepEnding(dt: number): void {
     const p = this.player;
     this.updateArrows(dt);
-    this.updateOrbs(dt, true);
+    this.updateOrbs(dt, Infinity);
     this.updateHeli(dt);
     if (this.climbing) return;
     if (this.endTarget) {
