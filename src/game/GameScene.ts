@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import * as C from './constants';
+import { Chase } from './chase';
 import { showChoice } from './choice';
 import {
   ENEMY_DEFS,
@@ -183,6 +184,8 @@ export class GameScene extends Phaser.Scene {
   private lastCullY = Number.NaN;
   /** Вертолёт финальной катсцены. */
   private heli: { body: Img; rotor: Img; shadow: Img; ladder: Phaser.GameObjects.Graphics; chop: number } | null = null;
+  /** Стихия уровня-погони (null — обычный уровень). */
+  private chase: Chase | null = null;
 
   constructor() {
     super('GameScene');
@@ -219,6 +222,7 @@ export class GameScene extends Phaser.Scene {
     this.touch = isTouchDevice() ? new TouchControls(this, () => this.togglePause()) : null;
     this.hud = new Hud(this, this.plan.biome.name, run.level);
     if (this.plan.isTutorial) this.startTutorial();
+    if (this.plan.isChase) this.startChase();
 
     cam.scrollY = this.plan.length - this.worldViewH() + this.cameraDrop();
     cam.fadeIn(450, 20, 10, 30);
@@ -264,6 +268,7 @@ export class GameScene extends Phaser.Scene {
     this.endTarget = null;
     this.climbing = false;
     this.ladderLength = 0;
+    this.chase = null;
   }
 
   /**
@@ -860,6 +865,7 @@ export class GameScene extends Phaser.Scene {
     this.run.stats.time += dt;
     this.updatePlayer(dt);
     this.updateCamera(dt);
+    this.updateChase(dt);
     this.updateShooting(dt);
     this.updateArrows(dt);
     this.updateArmor(dt);
@@ -1809,6 +1815,86 @@ export class GameScene extends Phaser.Scene {
   }
 
   // ===========================================================================
+  // Погоня: стихия поднимается снизу волнами
+  // ===========================================================================
+
+  private startChase(): void {
+    const progress = (this.plan.level - 1) / (C.LEVELS_PER_SEASON - 1);
+    this.chase = new Chase(this, this.plan.biome.id, progress, this.plan.length + 120);
+  }
+
+  private updateChase(dt: number): void {
+    const chase = this.chase;
+    if (!chase) return;
+    const cam = this.cameras.main;
+    const camBottom = cam.scrollY + this.worldViewH();
+    const event = chase.update(dt, camBottom, C.EXIT_Y + C.SAFE_EXIT);
+    if (event === 'surge') this.splashChase(chase, 24);
+    if (event === 'calm') this.onWaveEnd(chase);
+    if (chase.phase === 2 && Math.random() < dt * 25) this.splashChase(chase, 1);
+
+    const p = this.player;
+    if (p.y > chase.surfaceAt(p.x) - 4) {
+      // Перекат сквозь кромку — честный уход от удара, серия не сбрасывается.
+      if (p.roll <= 0) chase.touched = true;
+      this.hurtPlayer(Math.round(this.run.maxHp * C.CHASE_HIT_FRACTION), p.x, p.y + 60);
+    }
+    this.drownInChase(chase);
+    chase.draw(camBottom);
+  }
+
+  /** Брызги по кромке стихии в пределах экрана. */
+  private splashChase(chase: Chase, count: number): void {
+    const cam = this.cameras.main;
+    this.chunks.particleTint = chase.edgeColor;
+    for (let i = 0; i < count; i++) {
+      const x = cam.scrollX + Math.random() * this.worldViewW();
+      this.chunks.emitParticleAt(x, chase.surfaceAt(x) - 6, 1);
+    }
+  }
+
+  /** Волна закончилась: если не задела — награда, растущая с серией чистых волн. */
+  private onWaveEnd(chase: Chase): void {
+    const p = this.player;
+    if (chase.streak === 0) {
+      this.popText(p.x, p.y - 60, 'Задело волной · серия сброшена', '#ffb0a0', 16);
+      return;
+    }
+    const xp = this.run.xpNeeded * C.CHASE_REWARD_FRACTION * chase.streak;
+    const count = 4 + chase.streak * 2;
+    for (let i = 0; i < count; i++) this.spawnOrb(p.x, p.y - 30, xp / count);
+    sfx.waveClear(chase.streak);
+    this.sparks.particleTint = chase.edgeColor;
+    this.sparks.explode(10 + chase.streak * 4, p.x, p.y - 20);
+    const title = chase.streak >= C.CHASE_MAX_STREAK ? 'Неуловимый!' : 'Волна позади!';
+    this.popText(p.x, p.y - 64, `${title} ×${chase.streak}`, '#9cffd6', 22);
+  }
+
+  /** Стихия глотает наземных врагов и опыт, до которого не успели добежать. */
+  private drownInChase(chase: Chase): void {
+    for (const e of this.enemies) {
+      if (!e.dead && !e.flying && e.kind !== 'boss' && e.y > chase.y + 24) this.drownEnemy(e, chase);
+    }
+    for (const o of this.orbs) {
+      if (o.value > 0 && o.y > chase.y + 12) {
+        o.value = 0;
+        o.sprite.destroy();
+        o.shadow.destroy();
+      }
+    }
+  }
+
+  /** Враг уходит под стихию: без опыта и без зачёта в убийства. */
+  private drownEnemy(e: Enemy, chase: Chase): void {
+    e.dead = true;
+    this.chunks.particleTint = chase.edgeColor;
+    this.chunks.explode(6, e.x, e.y - 8);
+    const sprite = e.sprite;
+    this.tweens.add({ targets: sprite, y: sprite.y + 14, scaleY: e.baseScale * 0.3, alpha: 0, duration: 260, onComplete: () => sprite.destroy() });
+    e.shadow.destroy();
+  }
+
+  // ===========================================================================
   // Снаряды врагов и взрывы
   // ===========================================================================
 
@@ -1939,6 +2025,8 @@ export class GameScene extends Phaser.Scene {
     if (this.pickupStreakTimer <= 0) this.pickupStreak = 0;
 
     for (const o of this.orbs) {
+      // Опыт, который уже проглотила стихия погони.
+      if (o.value <= 0) continue;
       o.age += dt;
       o.vz -= ORB_GRAVITY * dt;
       o.z += o.vz * dt;
@@ -2113,6 +2201,7 @@ export class GameScene extends Phaser.Scene {
     this.exitStarted = true;
     this.mode = 'exit';
     this.exitTimer = 0;
+    this.chase?.hideHud();
     sfx.gateOpen();
     const colors = [0xff5a4a, 0xffd23f, 0x3fe0a8, 0x7fb8ff, 0xff7fbf];
     colors.forEach((c, i) => {
@@ -2158,6 +2247,7 @@ export class GameScene extends Phaser.Scene {
   private die(): void {
     this.mode = 'dead';
     const p = this.player;
+    this.chase?.hideHud();
     clearRun();
     sfx.death();
     this.cameras.main.shake(400, 0.02);
@@ -2502,7 +2592,9 @@ export class GameScene extends Phaser.Scene {
   private showBanner(title?: string, subtitle?: string): void {
     const plan = this.plan;
     const main = title ?? (plan.isTutorial ? 'Обучение' : plan.biome.name);
-    const sub = subtitle ?? (plan.isTutorial ? 'Перед восхождением' : plan.isBoss ? `Уровень ${plan.level} · логово босса` : `Уровень ${plan.level} из ${C.LEVELS_PER_SEASON}`);
+    const sub = subtitle ?? (plan.isTutorial ? 'Перед восхождением'
+      : plan.isBoss ? `Уровень ${plan.level} · логово босса`
+      : `Уровень ${plan.level} из ${C.LEVELS_PER_SEASON}`);
     const style = { fontFamily: C.FONT, fontStyle: 'bold', stroke: '#1a1020' };
     const big = this.add.text(viewWidth(this) / 2, 190, main, { ...style, fontSize: '54px', color: '#fff6dc', strokeThickness: 8 })
       .setOrigin(0.5).setScrollFactor(0).setDepth(C.DEPTH.hud + 5).setAlpha(0).setScale(1.4);

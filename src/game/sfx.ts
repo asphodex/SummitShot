@@ -188,6 +188,24 @@ class Sfx {
     this.noise(0.05, 0.12, 180, 90);
   }
 
+  /** Погоня: низкий гул перед волной (громче к её началу, k = 0..1). */
+  rumble(k: number): void {
+    this.noise(0.35, 0.12 + k * 0.2, 140, 70);
+    this.tone('sine', 55 + k * 25, 45, 0.35, 0.1 + k * 0.1);
+  }
+
+  /** Погоня: волна пошла. */
+  surge(): void {
+    this.noise(1.1, 0.35, 250, 1400);
+    this.tone('sawtooth', 70, 140, 0.6, 0.12);
+  }
+
+  /** Погоня: волна прошла и не задела. */
+  waveClear(streak: number): void {
+    const base = 523 * Math.pow(2, Math.min(streak - 1, 4) / 12);
+    [1, 1.25, 1.5].forEach((m, i) => this.tone('triangle', base * m, base * m, 0.14, 0.15, i * 0.06));
+  }
+
   victory(): void {
     [523, 659, 784, 1046, 784, 1046, 1318].forEach((f, i) => this.tone('triangle', f, f, 0.22, 0.16, i * 0.11));
   }

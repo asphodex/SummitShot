@@ -3,6 +3,8 @@ import type { Temperature } from './daycycle';
 import {
   BOSS_EVERY,
   BOSS_LEVEL_LENGTH,
+  CHASE_ENEMY_MUL,
+  CHASE_SLOT,
   LEVEL_MAX_LENGTH,
   LEVEL_MIN_LENGTH,
   LEVELS_PER_SEASON,
@@ -178,6 +180,8 @@ export interface LevelPlan {
   layoutStyle: LayoutStyle;
   /** Уровень 0 — обучение. */
   isTutorial: boolean;
+  /** Уровень-погоня: снизу поднимается стихия (см. chase.ts). */
+  isChase: boolean;
   /** true — враги стоят группами, false — россыпью. */
   packs: boolean;
   /** Множитель силы врагов: растёт по ходу сезона и с каждым сезоном. */
@@ -188,6 +192,10 @@ export interface LevelPlan {
 
 export function isBossLevel(level: number): boolean {
   return level > 0 && level % BOSS_EVERY === 0;
+}
+
+export function isChaseLevel(level: number): boolean {
+  return level > 0 && !isBossLevel(level) && (level - 1) % BOSS_EVERY === CHASE_SLOT;
 }
 
 /** Номер биома для уровня (уровень 0 — обучение — проходит в первом биоме). */
@@ -204,6 +212,7 @@ export function planLevel(season: number, level: number, seed: string): LevelPla
   const progress = Math.max(0, (level - 1) / (LEVELS_PER_SEASON - 1));
   const isBoss = isBossLevel(level);
   const isTutorial = level === 0;
+  const isChase = isChaseLevel(level);
 
   const baseLength = Phaser.Math.Linear(LEVEL_MIN_LENGTH, LEVEL_MAX_LENGTH * 0.85, progress);
   const length = isTutorial ? TUTORIAL_LENGTH : isBoss
@@ -211,7 +220,10 @@ export function planLevel(season: number, level: number, seed: string): LevelPla
     : Phaser.Math.Clamp(Math.round(baseLength + rng.between(-450, 600)), LEVEL_MIN_LENGTH, LEVEL_MAX_LENGTH);
 
   const perThousand = 3.4 + progress * 2.6;
-  const enemyCount = isTutorial ? 0 : isBoss ? 4 : Math.round((length / 1000) * perThousand) + rng.between(0, 2);
+  // rng трогаем в том же порядке, что и раньше, — раскладки старых уровней не меняются.
+  const baseCount = isTutorial || isBoss ? 0 : Math.round((length / 1000) * perThousand) + rng.between(0, 2);
+  const enemyCount = isTutorial ? 0 : isBoss ? 4 : isChase ? Math.round(baseCount * CHASE_ENEMY_MUL) : baseCount;
+  const style = isBoss || isTutorial ? 'open' : layoutStyleFor(season, level, seed);
 
   return {
     season,
@@ -222,8 +234,10 @@ export function planLevel(season: number, level: number, seed: string): LevelPla
     length,
     enemyCount,
     enemyKinds: enemyMixFor(season, level, seed),
-    layoutStyle: isBoss || isTutorial ? 'open' : layoutStyleFor(season, level, seed),
+    // В погоне без болот: лужи замедляют, и убежать от волны было бы почти нельзя.
+    layoutStyle: isChase && style === 'wetlands' ? 'groves' : style,
     isTutorial,
+    isChase,
     packs: rng.frac() < 0.5,
     difficulty: 1 + progress * 2 + season * 0.9,
     obstacleDensity: 7 + progress * 5,
