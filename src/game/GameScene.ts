@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import * as C from './constants';
 import { Chase } from './chase';
 import { showChoice } from './choice';
-import { bossDamageMul, isBossStunned } from './bosses';
+import { bossDamageMul, bossDeflects, isBossStunned } from './bosses';
 import {
   ENEMY_DEFS,
   initialState,
@@ -186,6 +186,8 @@ export class GameScene extends Phaser.Scene {
   private lastCullY = Number.NaN;
   /** Вертолёт финальной катсцены. */
   private heli: { body: Img; rotor: Img; shadow: Img; ladder: Phaser.GameObjects.Graphics; chop: number } | null = null;
+  /** Эффекты босса поверх спрайта (панцирь краба и т.п.). */
+  private bossFx: Phaser.GameObjects.Graphics | null = null;
   /** Стихия уровня-погони (null — обычный уровень). */
   private chase: Chase | null = null;
 
@@ -271,6 +273,7 @@ export class GameScene extends Phaser.Scene {
     this.climbing = false;
     this.ladderLength = 0;
     this.chase = null;
+    this.bossFx = null;
   }
 
   /**
@@ -586,6 +589,7 @@ export class GameScene extends Phaser.Scene {
       .setTileScale(1 / RENDER_SCALE)
       .setDepth(C.DEPTH.world + arena.gateY);
     this.boss = this.createBoss(arena);
+    this.bossFx = this.add.graphics();
     if (this.isFinalLevel()) this.buildVolcanoCrater(arena);
   }
 
@@ -679,7 +683,7 @@ export class GameScene extends Phaser.Scene {
     e.flying = false;
     e.boss = {
       name: b.boss.name, patterns: b.boss.patterns, pattern: null, lastPattern: null,
-      id: b.id.replace(/^dusk-/, ''), stun: 0, attacks: 0,
+      id: b.id.replace(/^dusk-/, ''), stun: 0, attacks: 0, facing: Math.PI / 2, flipped: false,
       cooldown: 1.5, step: 0, stepTimer: 0, spin: 0, phase2: false, minion: b.enemies[0],
     };
     return e;
@@ -782,6 +786,7 @@ export class GameScene extends Phaser.Scene {
       },
       healAround: (healer, radius, fraction) => this.healAround(healer, radius, fraction),
       bossStunned: (e, reason) => this.onBossStunned(e, reason),
+      rockNear: (x, y, r) => this.obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < o.r + r),
     };
   }
 
@@ -1377,7 +1382,7 @@ export class GameScene extends Phaser.Scene {
       for (const e of this.enemies) {
         if (e.dead || a.hits.includes(e) || isHidden(e) || (e.kind === 'boss' && !e.awake)) continue;
         if (Math.hypot(e.x - a.x, e.y - a.y) > e.radius + C.ARROW_RADIUS) continue;
-        if (isShielded(e) || (e.kind === 'dummy' && this.tutorial && !this.tutorial.canHitDummy(a.mouse))) {
+        if (isShielded(e) || bossDeflects(e, a.x - a.vx * 0.02, a.y - a.vy * 0.02) || (e.kind === 'dummy' && this.tutorial && !this.tutorial.canHitDummy(a.mouse))) {
           this.deflectArrow(a, e);
           break;
         }
@@ -1705,6 +1710,7 @@ export class GameScene extends Phaser.Scene {
     if (e.kind === 'mole') this.syncMole(e, dt);
     if (isShielded(e)) e.sprite.setScale(s * 1.1, s * 0.7);
     if (isBossStunned(e)) this.syncStunnedBoss(e);
+    if (e.kind === 'boss') this.drawBossFx(e);
 
     // Замах перед атакой — мигание красным, чтобы успеть увернуться.
     const windup = e.state === 'windup' && Math.floor(this.time.now / 90) % 2 === 0;
@@ -1739,8 +1745,30 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** Панцирь краба — дуга с той стороны, откуда стрелы отскакивают. Перевёрнутый краб — вверх ногами. */
+  private drawBossFx(e: Enemy): void {
+    const g = this.bossFx;
+    const b = e.boss;
+    if (!g || !b) return;
+    g.clear();
+    if (b.id !== 'shore' || e.dead) return;
+    e.sprite.setFlipY(b.flipped);
+    if (b.stun > 0) return;
+    g.setDepth(C.DEPTH.world + e.y + 1);
+    const r = e.radius + 10;
+    const cy = e.y - e.radius * 0.45;
+    g.lineStyle(9, toColor(this.plan.biome.boss.colorDark), 0.85);
+    g.beginPath();
+    g.arc(e.x, cy, r, b.facing - C.CRAB_SHELL_ARC, b.facing + C.CRAB_SHELL_ARC);
+    g.strokePath();
+    g.lineStyle(3, 0xfff0d0, 0.6);
+    g.beginPath();
+    g.arc(e.x, cy, r + 4, b.facing - C.CRAB_SHELL_ARC * 0.8, b.facing + C.CRAB_SHELL_ARC * 0.8);
+    g.strokePath();
+  }
+
   private onBossStunned(e: Enemy, reason: StunReason): void {
-    const text = reason === 'wall' ? 'Оглушён!' : 'Выдохся!';
+    const text = reason === 'flip' ? 'Перевернулся!' : reason === 'wall' ? 'Оглушён!' : 'Выдохся!';
     this.popText(e.x, e.y - e.radius * 1.9, text, '#ffe066', 26);
     sfx.stun();
     this.sparks.particleTint = 0xffe066;
@@ -2184,6 +2212,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private onBossDefeated(boss: Enemy): void {
+    this.bossFx?.clear();
     this.run.stats.bosses += 1;
     this.run.stats.bossTimes.push(Math.round(this.levelTime - this.bossStartTime));
     this.hitstop = C.HITSTOP_BOSS_KILL;

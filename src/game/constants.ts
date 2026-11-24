@@ -153,6 +153,12 @@ export const BOSS_ATTACKS_PER_REST = 3;
 export const BOSS_REST_TIME = 2.2;
 /** Таран в стену или камень оглушает босса на столько секунд. */
 export const BOSS_WALL_STUN = 1.8;
+/** Краб-отшельник: панцирь спереди отражает стрелы в секторе ±CRAB_SHELL_ARC радиан. */
+export const CRAB_SHELL_ARC = 1.15;
+/** Как быстро краб разворачивается к герою (радиан в секунду), во второй фазе — быстрее. */
+export const CRAB_TURN_SPEED = [0.9, 1.3];
+/** Таран в камень переворачивает краба на спину — долгое окно для урона. */
+export const CRAB_FLIP_STUN = 3.6;
 export const ENEMY_SHOT_RADIUS = 9;
 export const HIGH_SHOT_HEIGHT = 26;
 

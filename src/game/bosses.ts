@@ -12,6 +12,14 @@ export function isBossStunned(e: Enemy): boolean {
   return !!e.boss && e.boss.stun > 0;
 }
 
+/** Краб: стрела, прилетевшая спереди, отскакивает от панциря (кроме оглушения). */
+export function bossDeflects(e: Enemy, fromX: number, fromY: number): boolean {
+  const b = e.boss;
+  if (!b || b.id !== 'shore' || b.stun > 0) return false;
+  const a = Math.atan2(fromY - e.y, fromX - e.x);
+  return Math.abs(Phaser.Math.Angle.Wrap(a - b.facing)) < C.CRAB_SHELL_ARC;
+}
+
 /** Множитель урона по боссу: в обороне меньше, оглушённому — больше. */
 export function bossDamageMul(e: Enemy): number {
   if (!e.boss) return 1;
@@ -24,6 +32,7 @@ export function stunBoss(e: Enemy, w: EnemyWorld, time: number, reason: StunReas
   b.pattern = null;
   b.attacks = 0;
   b.stun = Math.max(b.stun, time);
+  b.flipped = reason === 'flip';
   e.state = 'stunned';
   e.vx = 0;
   e.vy = 0;
@@ -53,11 +62,13 @@ export function thinkBoss(e: Enemy, w: EnemyWorld, dt: number): void {
     e.vy = 0;
     if (b.stun <= 0) {
       e.state = 'idle';
+      b.flipped = false;
       b.cooldown = 0.5;
     }
     return;
   }
 
+  updateFacing(e, b, w, dt);
   if (b.pattern !== 'charge') hover(e, w);
 
   if (!b.pattern) {
@@ -72,10 +83,11 @@ export function thinkBoss(e: Enemy, w: EnemyWorld, dt: number): void {
     return;
   }
 
-  // Таран в стену арены: босс сам себя оглушает.
+  // Таран в стену арены: босс сам себя оглушает. Краб, врезавшись в камень, переворачивается.
   if (b.pattern === 'charge' && e.state === 'charge' && e.bumped) {
     w.shake(0.015, 220);
-    stunBoss(e, w, C.BOSS_WALL_STUN, 'wall');
+    const flip = b.id === 'shore' && w.rockNear(e.x, e.y, e.radius + 12);
+    stunBoss(e, w, flip ? C.CRAB_FLIP_STUN : C.BOSS_WALL_STUN, flip ? 'flip' : 'wall');
     return;
   }
 
@@ -87,6 +99,18 @@ export function thinkBoss(e: Enemy, w: EnemyWorld, dt: number): void {
     return;
   }
   runPatternStep(e, b, w);
+}
+
+/** Краб медленно поворачивается панцирем к герою — его можно обойти. На таране смотрит по ходу. */
+function updateFacing(e: Enemy, b: BossState, w: EnemyWorld, dt: number): void {
+  if (b.id !== 'shore') return;
+  if (e.state === 'charge') {
+    b.facing = Math.atan2(e.vy, e.vx);
+    return;
+  }
+  const diff = Phaser.Math.Angle.Wrap(angleTo(e, w) - b.facing);
+  const max = C.CRAB_TURN_SPEED[b.phase2 ? 1 : 0] * dt;
+  b.facing += Phaser.Math.Clamp(diff, -max, max);
 }
 
 function hover(e: Enemy, w: EnemyWorld): void {

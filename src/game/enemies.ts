@@ -74,6 +74,10 @@ export interface BossState {
   stun: number;
   /** Атак подряд с последней передышки. */
   attacks: number;
+  /** Куда смотрит босс (радианы) — у краба спереди панцирь. */
+  facing: number;
+  /** Краб лежит на спине (оглушён после тарана в камень). */
+  flipped: boolean;
   patterns: BossPattern[];
   pattern: BossPattern | null;
   lastPattern: BossPattern | null;
@@ -142,10 +146,12 @@ export interface EnemyWorld {
   roar(): void;
   /** Босс оглушён — сцена показывает это игроку. */
   bossStunned(e: Enemy, reason: StunReason): void;
+  /** Есть ли камень рядом с точкой — краб, врезавшись в него, переворачивается. */
+  rockNear(x: number, y: number, r: number): boolean;
 }
 
 /** Почему босс оглушён: выдохся после серии атак или врезался в стену тараном. */
-export type StunReason = 'rest' | 'wall';
+export type StunReason = 'rest' | 'wall' | 'flip';
 
 export function angleTo(e: Enemy, w: EnemyWorld): number {
   return Math.atan2(w.playerY - e.y, w.playerX - e.x);
