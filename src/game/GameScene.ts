@@ -1007,6 +1007,7 @@ export class GameScene extends Phaser.Scene {
     this.run.stats.time += dt;
     this.updatePlayer(dt);
     this.updateCamera(dt);
+    this.updateTerrain(dt);
     this.updateChase(dt);
     this.updateLava(dt);
     this.updateShooting(dt);
@@ -1068,7 +1069,8 @@ export class GameScene extends Phaser.Scene {
       const speed = C.PLAYER_BASE_SPEED * run.speedMul
         * (p.crouch ? C.CROUCH_SPEED_MUL : 1)
         * (pool ? C.POOL_SLOW_MUL : 1)
-        * (this.chase ? this.chase.dragAt(p.y) : 1);
+        * (this.chase ? this.chase.dragAt(p.y) : 1)
+        * (this.terrain.inRavine(p.x, p.y) ? C.RAVINE_SLOW : 1);
       const k = Math.min(1, dt * C.PLAYER_ACCEL);
       p.vx += (move.x * speed - p.vx) * k;
       p.vy += (move.y * speed - p.vy) * k;
@@ -1094,6 +1096,22 @@ export class GameScene extends Phaser.Scene {
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     this.collidePlayer();
+  }
+
+  /** Мосты через ущелья трещат и рушатся. */
+  private updateTerrain(dt: number): void {
+    const p = this.player;
+    const event = this.terrain.update(dt, p.x, p.y);
+    if (!event) return;
+    if (event.kind === 'crack') {
+      sfx.block();
+      this.popText(event.x, event.y - 50, 'Трещит!', '#ffd8a0', 18);
+      return;
+    }
+    sfx.boom();
+    this.chunks.particleTint = toColor(this.plan.biome.trunk);
+    this.chunks.explode(18, event.x, event.y);
+    if (event.onIt) this.popText(p.x, p.y - 50, 'Мост рухнул!', '#ffb0a0', 20);
   }
 
   /** На стене: медленно, без переката и приседа; выносливость тает, на нуле — срыв вниз. */

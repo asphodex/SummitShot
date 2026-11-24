@@ -52,6 +52,11 @@ export interface RectSpot {
   h: number;
 }
 
+/** Ущелье во всю ширину: дно (замедляет), сверху стена для подъёма, поперёк — хлипкий мост. */
+export interface RavineSpot extends RectSpot {
+  bridgeX: number;
+}
+
 /** Полоса по высоте, занятая участком местности, — обычные камни и озёра туда не ставятся. */
 export interface Band {
   top: number;
@@ -81,6 +86,7 @@ export interface Layout {
   climbs: RectSpot[];
   /** Пологие подъёмы — только картинка, проход в обход уступа. */
   ramps: RectSpot[];
+  ravines: RavineSpot[];
   bands: Band[];
 }
 
@@ -116,6 +122,7 @@ export function generateLayout(plan: LevelPlan): Layout {
     walls: [],
     climbs: [],
     ramps: [],
+    ravines: [],
     bands: [],
   };
 

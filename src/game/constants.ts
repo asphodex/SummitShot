@@ -319,6 +319,13 @@ export const GATE_OPENING = 96;
 /** Карабканье: доля обычной скорости и расход выносливости в секунду. */
 export const CLIMB_SPEED_MUL = 0.45;
 export const CLIMB_STAMINA_DRAIN = 30;
+/** Ущелье: глубина (начало → конец сезона), высота стены, по которой выбираются наверх, замедление на дне. */
+export const RAVINE_DEPTH = [220, 290];
+export const RAVINE_CLIMB = 100;
+export const RAVINE_SLOW = 0.6;
+/** Мост через ущелье: ширина и через сколько секунд после первого шага он рушится. */
+export const BRIDGE_WIDTH = 70;
+export const BRIDGE_COLLAPSE = 1;
 /** Выносливость кончилась на стене — герой срывается вниз и теряет эту долю здоровья. */
 export const CLIMB_FALL_HIT = 0.06;
 

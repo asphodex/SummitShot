@@ -1,8 +1,19 @@
 import Phaser from 'phaser';
 import * as C from './constants';
-import type { Layout, RectSpot } from './level';
+import type { Layout, RavineSpot, RectSpot } from './level';
 import type { Biome } from './season';
 import { toColor } from './textures';
+
+/** Мост через ущелье: цел, трещит (секунды до обрушения) или уже рухнул. */
+interface Bridge {
+  ravine: RavineSpot;
+  crack: number | null;
+  gone: boolean;
+  g: Phaser.GameObjects.Graphics;
+}
+
+/** Что случилось с мостом за кадр. */
+export type TerrainEvent = { kind: 'crack' | 'collapse'; x: number; y: number; onIt: boolean } | null;
 
 /** Высота видимой "лицевой" стороны скалы (вид сверху под углом — видна южная грань). */
 const FACE = 26;
@@ -14,10 +25,15 @@ const FACE = 26;
 export class Terrain {
   readonly walls: RectSpot[];
   readonly climbs: RectSpot[];
+  private readonly ravines: RavineSpot[];
+  private readonly bridges: Bridge[];
 
-  constructor(scene: Phaser.Scene, layout: Layout, biome: Biome) {
+  constructor(private scene: Phaser.Scene, layout: Layout, private biome: Biome) {
     this.walls = layout.walls;
     this.climbs = layout.climbs;
+    this.ravines = layout.ravines;
+    for (const r of layout.ravines) drawRavine(scene, r, biome);
+    this.bridges = layout.ravines.map((ravine) => ({ ravine, crack: null, gone: false, g: drawBridge(scene, ravine, biome) }));
     for (const r of layout.ramps) drawRamp(scene, r, biome);
     for (const r of layout.climbs) drawClimb(scene, r, biome);
     for (const r of layout.walls) drawWall(scene, r, biome);
@@ -54,6 +70,44 @@ export class Terrain {
   /** Стена для карабканья под точкой (null — не на стене). */
   climbAt(x: number, y: number): RectSpot | null {
     return this.climbs.find((c) => x > c.x && x < c.x + c.w && y > c.y && y < c.y + c.h) ?? null;
+  }
+
+  private onBridge(b: Bridge, x: number, y: number): boolean {
+    const r = b.ravine;
+    return !b.gone && x > r.bridgeX && x < r.bridgeX + C.BRIDGE_WIDTH && y > r.y && y < r.y + r.h;
+  }
+
+  /** На дне ущелья (не на целом мосту) — идти медленнее. */
+  inRavine(x: number, y: number): boolean {
+    for (const r of this.ravines) {
+      if (x < r.x || x > r.x + r.w || y < r.y + C.RAVINE_CLIMB || y > r.y + r.h) continue;
+      return !this.bridges.some((b) => b.ravine === r && this.onBridge(b, x, y));
+    }
+    return false;
+  }
+
+  /** Мосты: первый шаг — трещит, через BRIDGE_COLLAPSE секунд рушится, и на его месте тоже приходится карабкаться. */
+  update(dt: number, px: number, py: number): TerrainEvent {
+    let event: TerrainEvent = null;
+    for (const b of this.bridges) {
+      if (b.gone) continue;
+      const on = this.onBridge(b, px, py);
+      if (b.crack === null) {
+        if (!on) continue;
+        b.crack = C.BRIDGE_COLLAPSE;
+        event = { kind: 'crack', x: px, y: py, onIt: true };
+        continue;
+      }
+      b.crack -= dt;
+      b.g.setX(Math.sin(b.crack * 70) * 2);
+      if (b.crack > 0) continue;
+      b.gone = true;
+      const r = b.ravine;
+      this.climbs.push({ x: r.bridgeX, y: r.y, w: C.BRIDGE_WIDTH, h: C.RAVINE_CLIMB });
+      this.scene.tweens.add({ targets: b.g, alpha: 0, y: 40, duration: 380, onComplete: () => b.g.destroy() });
+      event = { kind: 'collapse', x: r.bridgeX + C.BRIDGE_WIDTH / 2, y: r.y + r.h / 2, onIt: on };
+    }
+    return event;
   }
 
   /** Точка внутри скалы — туда нельзя ставить врагов и награды. */
@@ -102,6 +156,32 @@ function drawClimb(scene: Phaser.Scene, r: RectSpot, b: Biome): void {
     }
   }
   g.lineStyle(3, light, 0.9).lineBetween(r.x, r.y + 1, r.x + r.w, r.y + 1);
+}
+
+/** Ущелье: тёмное дно с полосами глубины и светлая кромка у нижнего края (отсюда начинается спуск). */
+function drawRavine(scene: Phaser.Scene, r: RavineSpot, b: Biome): void {
+  const g = scene.add.graphics().setDepth(C.DEPTH.decal + 0.4);
+  const dark = toColor(b.cliffDark);
+  g.fillStyle(dark, 1).fillRect(r.x, r.y, r.w, r.h);
+  g.fillStyle(toColor(b.groundDark), 0.35);
+  for (let y = r.y + C.RAVINE_CLIMB + 14; y < r.y + r.h - 10; y += 26) g.fillRect(r.x, y, r.w, 8);
+  g.fillStyle(toColor(b.rockDark), 0.8);
+  for (let x = r.x + 30; x < r.x + r.w; x += 70) g.fillCircle(x + ((x * 17) % 30), r.y + C.RAVINE_CLIMB + 40 + ((x * 7) % 60), 7);
+  g.lineStyle(4, toColor(b.groundLight), 0.9).lineBetween(r.x, r.y + r.h, r.x + r.w, r.y + r.h);
+}
+
+/** Хлипкий мост из досок поперёк ущелья. */
+function drawBridge(scene: Phaser.Scene, r: RavineSpot, b: Biome): Phaser.GameObjects.Graphics {
+  const g = scene.add.graphics().setDepth(C.DEPTH.decal + 0.8);
+  const x = r.bridgeX;
+  const wood = toColor(b.trunk);
+  g.fillStyle(0x000000, 0.25).fillRect(x + 4, r.y, C.BRIDGE_WIDTH, r.h);
+  for (let y = r.y; y < r.y + r.h; y += 14) {
+    g.fillStyle(wood, 1).fillRect(x, y, C.BRIDGE_WIDTH, 11);
+    g.fillStyle(0x000000, 0.2).fillRect(x, y + 9, C.BRIDGE_WIDTH, 2);
+  }
+  g.lineStyle(3, 0x5a3a20, 1).lineBetween(x + 3, r.y, x + 3, r.y + r.h).lineBetween(x + C.BRIDGE_WIDTH - 3, r.y, x + C.BRIDGE_WIDTH - 3, r.y + r.h);
+  return g;
 }
 
 /** Пологий подъём: светлая земля с поперечными полосами-ступенями. */
