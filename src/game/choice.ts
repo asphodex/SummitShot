@@ -11,7 +11,7 @@ const CARD_GAP = 32;
 const INPUT_DELAY_MS = 450;
 
 /**
- * Экран выбора 1 из 3. Показывается поверх игры; игра на это время стоит.
+ * Экран выбора 1 из 3 (за чистую победу над боссом — из 4). Показывается поверх игры; игра на это время стоит.
  */
 export function showChoice<T extends string>(
   scene: Phaser.Scene,
@@ -39,8 +39,12 @@ export function showChoice<T extends string>(
   header.setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH.modal + 2).setScale(0.6);
   scene.tweens.add({ targets: header, scale: 1, duration: 380, ease: 'Back.Out' });
 
-  const startX = width / 2 - (choices.length - 1) * (CARD_W + CARD_GAP) / 2;
-  const cards = choices.map((choice, i) => buildCard(scene, choice, startX + i * (CARD_W + CARD_GAP), keep, i));
+  // Если карточки не влезают по ширине (4 на узком экране) — уменьшаем их.
+  const n = choices.length;
+  const k = Math.min(1, (width - 40) / (n * CARD_W + (n - 1) * CARD_GAP));
+  const step = (CARD_W + CARD_GAP) * k;
+  const startX = width / 2 - (n - 1) * step / 2;
+  const cards = choices.map((choice, i) => buildCard(scene, choice, startX + i * step, keep, i, k));
 
   let selected = -1;
   let done = false;
@@ -99,6 +103,7 @@ function buildCard<T extends string>(
   x: number,
   keep: <O extends Phaser.GameObjects.GameObject>(o: O) => O,
   index: number,
+  k: number,
 ): Card {
   const y = viewHeight(scene) / 2 + 30;
   const bg = keep(scene.add.graphics());
@@ -127,7 +132,7 @@ function buildCard<T extends string>(
 
   const items = [bg, icon, title, desc, key];
   const offsets = items.map((o) => o.y);
-  const holder = { x, y: y + 60, scale: 0.6, alpha: 0 };
+  const holder = { x, y: y + 60, scale: 0.6 * k, alpha: 0 };
   const sync = () => {
     items.forEach((o, i) => {
       o.setPosition(holder.x, holder.y + offsets[i] * holder.scale);
@@ -136,23 +141,23 @@ function buildCard<T extends string>(
   };
   items.forEach((o) => o.setScrollFactor(0).setDepth(DEPTH.modal + 1));
   sync();
-  scene.tweens.add({ targets: holder, y, scale: 1, alpha: 1, duration: 420, delay: 120 + index * 90, ease: 'Back.Out', onUpdate: sync });
+  scene.tweens.add({ targets: holder, y, scale: k, alpha: 1, duration: 420, delay: 120 + index * 90, ease: 'Back.Out', onUpdate: sync });
 
-  const zone = keep(scene.add.zone(x, y, CARD_W, CARD_H).setScrollFactor(0).setDepth(DEPTH.modal + 3));
+  const zone = keep(scene.add.zone(x, y, CARD_W * k, CARD_H * k).setScrollFactor(0).setDepth(DEPTH.modal + 3));
   zone.setInteractive({ useHandCursor: true });
 
   return {
     zone,
     setHover(on: boolean) {
       draw(on);
-      scene.tweens.add({ targets: holder, y: on ? y - 12 : y, scale: on ? 1.05 : 1, duration: 140, ease: 'Quad.Out', onUpdate: sync });
+      scene.tweens.add({ targets: holder, y: on ? y - 12 : y, scale: (on ? 1.05 : 1) * k, duration: 140, ease: 'Quad.Out', onUpdate: sync });
     },
     leave(chosen: boolean) {
       zone.disableInteractive();
       scene.tweens.add({
         targets: holder,
         y: chosen ? y - 40 : y + 80,
-        scale: chosen ? 1.15 : 0.8,
+        scale: (chosen ? 1.15 : 0.8) * k,
         alpha: 0,
         duration: chosen ? 420 : 220,
         ease: 'Quad.In',

@@ -190,6 +190,9 @@ export const LAVA_SHIFT_TIME = 6.5;
 export const LAVA_SINK_TIME = 1.8;
 /** Ожог лавой: доля макс. здоровья за касание (повторяется после паузы неуязвимости). */
 export const LAVA_FLOOD_HIT = 0.08;
+/** Мастерство: босс побеждён без урона или быстрее стольких секунд — абилка на выбор из 4, а не из 3. */
+export const BOSS_FAST_TIME = 50;
+export const BOSS_BONUS_CHOICES = 4;
 export const ENEMY_SHOT_RADIUS = 9;
 export const HIGH_SHOT_HEIGHT = 26;
 

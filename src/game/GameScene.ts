@@ -182,6 +182,10 @@ export class GameScene extends Phaser.Scene {
   private thornsHitAt = new Map<Enemy, number>();
   /** Время уровня, когда началась битва с боссом. */
   private bossStartTime = 0;
+  /** Сколько урона герой получил к началу битвы с боссом — чтобы понять, была ли победа чистой. */
+  private bossStartDamage = 0;
+  /** Награда за босса за мастерство (null — обычный выбор из 3). */
+  private bossBonus: string | null = null;
   /** Счётчик FPS (клавиша F) — чтобы проверять производительность на своём ПК. */
   private fpsText: Phaser.GameObjects.Text | null = null;
   /** Пул всплывающих цифр урона. */
@@ -268,6 +272,8 @@ export class GameScene extends Phaser.Scene {
     this.orbitHitAt.clear();
     this.thornsHitAt.clear();
     this.bossStartTime = 0;
+    this.bossStartDamage = 0;
+    this.bossBonus = null;
     this.heli = null;
     this.tutorial = null;
     this.mouseShotQueued = false;
@@ -2310,10 +2316,11 @@ export class GameScene extends Phaser.Scene {
   private runChoices(onDone: () => void): void {
     if (this.pendingAbility) {
       this.pendingAbility = false;
-      const options = rollChoices(ABILITIES, this.run);
+      const options = rollChoices(ABILITIES, this.run, this.bossBonus ? C.BOSS_BONUS_CHOICES : 3);
       if (options.length > 0) {
         this.mode = 'choice';
-        showChoice(this, 'Награда за босса — новая абилка', options, (c) => {
+        const title = this.bossBonus ? `${this.bossBonus} Абилка на выбор из ${C.BOSS_BONUS_CHOICES}` : 'Награда за босса — новая абилка';
+        showChoice(this, title, options, (c) => {
           c.apply(this.run);
           this.runChoices(onDone);
         });
@@ -2357,6 +2364,7 @@ export class GameScene extends Phaser.Scene {
     this.time.delayedCall(1300, () => {
       boss.awake = true;
       this.bossStartTime = this.levelTime;
+      this.bossStartDamage = this.run.stats.damageTaken;
     });
   }
 
@@ -2399,9 +2407,18 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.pendingAbility = true;
+    this.bossBonus = this.masteryBonus();
+    if (this.bossBonus) this.popText(boss.x, boss.y - 120, this.bossBonus, '#ffd23f', 30);
     this.time.delayedCall(1400, () => {
       if (this.mode === 'play') this.runChoices(() => this.resumePlay());
     });
+  }
+
+  /** Без урона или быстро — за это абилка выбирается из 4. */
+  private masteryBonus(): string | null {
+    if (this.run.stats.damageTaken === this.bossStartDamage) return 'Без единой царапины!';
+    if (this.levelTime - this.bossStartTime < C.BOSS_FAST_TIME) return 'Молниеносно!';
+    return null;
   }
 
   private checkExit(): void {
