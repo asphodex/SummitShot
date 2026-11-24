@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import type { Temperature } from './daycycle';
 import type { BossPattern, EnemyKind } from './season';
-import { thinkBoss } from './bosses';
+import { thinkBoss, thinkBud } from './bosses';
 
 /** Класс врага — в каждом уровне стараемся смешать разные классы. */
 export type EnemyClass = 'melee' | 'ranged' | 'flyer' | 'tank' | 'special';
@@ -41,6 +41,8 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
   turret: { cls: 'ranged', common: false, unlock: 1, pack: 1, hp: 40, speed: 0, radius: 16, damage: 10, xp: 6, flying: false, temp: 'neutral' },
   // Учебная мишень: стоит на месте и не кусается. Ни в один микс не попадает.
   dummy: { cls: 'special', common: false, unlock: 99, pack: 1, hp: 20, speed: 0, radius: 18, damage: 0, xp: 2, flying: false, temp: 'neutral' },
+  // Бутон росянки: только на арене босса (unlock 99 — в обычные уровни не попадает).
+  bud: { cls: 'special', common: false, unlock: 99, pack: 1, hp: 28, speed: 0, radius: 17, damage: 0, xp: 2, flying: false, temp: 'neutral' },
   // Общие — открываются по ходу сезона и встречаются везде.
   gnat: { cls: 'flyer', common: true, unlock: 2, pack: 4, hp: 7, speed: 175, radius: 9, damage: 6, xp: 1, flying: true, temp: 'warm' },
   healer: { cls: 'special', common: true, unlock: 5, pack: 1, hp: 26, speed: 85, radius: 14, damage: 8, xp: 8, flying: false, temp: 'neutral' },
@@ -148,10 +150,15 @@ export interface EnemyWorld {
   bossStunned(e: Enemy, reason: StunReason): void;
   /** Есть ли камень рядом с точкой — краб, врезавшись в него, переворачивается. */
   rockNear(x: number, y: number, r: number): boolean;
+  /** Подлечить босса на долю его макс. здоровья (бутоны росянки). */
+  healBoss(fraction: number, from: Enemy): void;
+  /** Босс во второй фазе — его помощники тоже злее. */
+  bossEnraged(): boolean;
+  countKind(kind: EnemyKind): number;
 }
 
 /** Почему босс оглушён: выдохся после серии атак или врезался в стену тараном. */
-export type StunReason = 'rest' | 'wall' | 'flip';
+export type StunReason = 'rest' | 'wall' | 'flip' | 'buds';
 
 export function angleTo(e: Enemy, w: EnemyWorld): number {
   return Math.atan2(w.playerY - e.y, w.playerX - e.x);
@@ -185,6 +192,7 @@ export function thinkEnemy(e: Enemy, w: EnemyWorld, dt: number): void {
     case 'sniper': return thinkSniper(e, w);
     case 'mole': return thinkMole(e, w);
     case 'dummy': return thinkDummy(e);
+    case 'bud': return thinkBud(e, w, dt);
     case 'boss': return thinkBoss(e, w, dt);
   }
 }

@@ -159,6 +159,15 @@ export const CRAB_SHELL_ARC = 1.15;
 export const CRAB_TURN_SPEED = [0.9, 1.3];
 /** Таран в камень переворачивает краба на спину — долгое окно для урона. */
 export const CRAB_FLIP_STUN = 3.6;
+/** Хищная росянка: сколько бутонов вырастает за раз (1-я / 2-я фаза) и сколько их может быть сразу. */
+export const ROSE_BUDS = [3, 4];
+export const ROSE_MAX_BUDS = 5;
+/** Каждый живой бутон раз в секунду лечит росянку на эту долю её здоровья. */
+export const ROSE_BUD_HEAL = 0.006;
+/** Во второй фазе бутоны стреляют раз в столько секунд. */
+export const ROSE_BUD_SHOT_INTERVAL = 2.4;
+/** Все бутоны сбиты — росянка оглушена. */
+export const ROSE_BUDS_STUN = 3;
 export const ENEMY_SHOT_RADIUS = 9;
 export const HIGH_SHOT_HEIGHT = 26;
 

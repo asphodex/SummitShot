@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import * as C from './constants';
 import { Chase } from './chase';
 import { showChoice } from './choice';
-import { bossDamageMul, bossDeflects, isBossStunned } from './bosses';
+import { bossDamageMul, bossDeflects, isBossStunned, stunBoss } from './bosses';
 import {
   ENEMY_DEFS,
   initialState,
@@ -787,7 +787,21 @@ export class GameScene extends Phaser.Scene {
       healAround: (healer, radius, fraction) => this.healAround(healer, radius, fraction),
       bossStunned: (e, reason) => this.onBossStunned(e, reason),
       rockNear: (x, y, r) => this.obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < o.r + r),
+      healBoss: (fraction, from) => this.healBoss(fraction, from),
+      bossEnraged: () => !!this.boss?.boss?.phase2,
+      countKind: (kind) => this.enemies.filter((e) => !e.dead && e.kind === kind).length,
     };
+  }
+
+  /** Бутон росянки подлечивает босса — по лозе пробегает зелёная вспышка. */
+  private healBoss(fraction: number, from: Enemy): void {
+    const boss = this.boss;
+    if (!boss || boss.dead || boss.hp >= boss.maxHp) return;
+    const heal = Math.round(boss.maxHp * fraction);
+    boss.hp = Math.min(boss.maxHp, boss.hp + heal);
+    this.popText(boss.x + Phaser.Math.Between(-30, 30), boss.y - boss.radius * 1.6, `+${heal}`, '#7fff9f', 16);
+    this.sparks.particleTint = 0x7fff9f;
+    this.sparks.emitParticleAt(from.x, from.y - 30, 3);
   }
 
   private healAround(healer: Enemy, radius: number, fraction: number): void {
@@ -1751,7 +1765,12 @@ export class GameScene extends Phaser.Scene {
     const b = e.boss;
     if (!g || !b) return;
     g.clear();
-    if (b.id !== 'shore' || e.dead) return;
+    if (e.dead) return;
+    if (b.id === 'tropics') {
+      this.drawVines(g, e);
+      return;
+    }
+    if (b.id !== 'shore') return;
     e.sprite.setFlipY(b.flipped);
     if (b.stun > 0) return;
     g.setDepth(C.DEPTH.world + e.y + 1);
@@ -1767,8 +1786,22 @@ export class GameScene extends Phaser.Scene {
     g.strokePath();
   }
 
+  /** Лозы от бутонов к росянке: по ним видно, кого сбивать первым. */
+  private drawVines(g: Phaser.GameObjects.Graphics, boss: Enemy): void {
+    const t = this.time.now / 1000;
+    g.setDepth(C.DEPTH.shadow + 0.5);
+    for (const bud of this.enemies) {
+      if (bud.dead || bud.kind !== 'bud') continue;
+      const pulse = 0.45 + Math.sin(t * 5 + bud.x) * 0.25;
+      g.lineStyle(5, 0x2f7d3a, 0.7);
+      g.lineBetween(bud.x, bud.y, boss.x, boss.y);
+      g.lineStyle(2, 0x7fff9f, pulse);
+      g.lineBetween(bud.x, bud.y, boss.x, boss.y);
+    }
+  }
+
   private onBossStunned(e: Enemy, reason: StunReason): void {
-    const text = reason === 'flip' ? 'Перевернулся!' : reason === 'wall' ? 'Оглушён!' : 'Выдохся!';
+    const text = { flip: 'Перевернулся!', wall: 'Оглушён!', rest: 'Выдохся!', buds: 'Бутоны сбиты!' }[reason];
     this.popText(e.x, e.y - e.radius * 1.9, text, '#ffe066', 26);
     sfx.stun();
     this.sparks.particleTint = 0xffe066;
@@ -1869,6 +1902,10 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (e.kind === 'boss') this.onBossDefeated(e);
+    // Последний бутон сбит — росянка беззащитна.
+    if (e.kind === 'bud' && this.boss && !this.boss.dead && !this.enemies.some((o) => !o.dead && o.kind === 'bud')) {
+      stunBoss(this.boss, this.world, C.ROSE_BUDS_STUN, 'buds');
+    }
   }
 
   // ===========================================================================

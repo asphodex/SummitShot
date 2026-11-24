@@ -16,10 +16,14 @@ export type EnemyKind =
   | 'crab' | 'gnat' | 'spitter' | 'bat' | 'turret' | 'charger' | 'bomber'
   | 'shooter' | 'blob' | 'turtle' | 'healer' | 'sniper' | 'mole'
   /** Учебная мишень — только на уровне 0. */
-  | 'dummy';
+  | 'dummy'
+  /** Бутон Хищной росянки — появляется только на её арене. */
+  | 'bud';
 export type AmbientKind = 'motes' | 'leaves' | 'snow' | 'dust' | 'embers';
 export type TreeShape = 'palm' | 'bush' | 'pine' | 'cactus' | 'spire';
-export type BossPattern = 'burst' | 'fan' | 'spiral' | 'charge' | 'summon' | 'sweep' | 'meteor';
+export type BossPattern = 'burst' | 'fan' | 'spiral' | 'charge' | 'summon' | 'sweep' | 'meteor'
+  /** Росянка выращивает бутоны, которые её лечат. */
+  | 'bloom';
 
 /** Палитра и содержимое одного биома. Цвета — CSS-строки для canvas. */
 export interface Biome {
@@ -78,7 +82,7 @@ const ISLAND: Season = {
       treeShape: 'bush', pool: '#3aa6a0', poolLight: '#7fdcc4', poolHurts: false,
       accent: '#ff5fa2', fog: '#c8f0b0', ambient: 'leaves',
       enemies: ['bat', 'turtle'],
-      boss: { name: 'Хищная росянка', color: '#e0457b', colorDark: '#8a1f4f', patterns: ['spiral', 'fan', 'sweep', 'summon'], temp: 'warm' },
+      boss: { name: 'Хищная росянка', color: '#e0457b', colorDark: '#8a1f4f', patterns: ['spiral', 'fan', 'sweep', 'bloom'], temp: 'warm' },
     },
     {
       id: 'alpine', name: 'Альпы',

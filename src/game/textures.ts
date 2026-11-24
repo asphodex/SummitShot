@@ -464,6 +464,7 @@ const ENEMY_COLORS: Record<EnemyKind, CreatureColors> = {
   sniper: { main: '#3f6a3a', dark: '#24401f', light: '#6a9a5a', extra: '#ffe03f' },
   mole: { main: '#7a5a48', dark: '#4a3428', light: '#e8a8a0', extra: '#ff8aa0' },
   dummy: { main: '#e8453c', dark: '#9a6a42', light: '#f8efe0', extra: '#c48f5c' },
+  bud: { main: '#e0457b', dark: '#2f7d3a', light: '#ff9ac0', extra: '#5dbb63' },
 };
 
 /** Основной цвет врага — для частиц при смерти. */
@@ -711,6 +712,28 @@ function drawEnemy(ctx: Ctx, kind: EnemyKind, c: CreatureColors): void {
       ellipse(ctx, 32, 26, 11.5, 11.5, c.main);
       ellipse(ctx, 32, 26, 7.5, 7.5, c.light);
       ellipse(ctx, 32, 26, 3.5, 3.5, c.main);
+      break;
+    }
+    case 'bud': {
+      // Бутон на стебле с двумя листьями.
+      ellipse(ctx, 32, 55, 12, 4, mix(c.dark, '#000000', 0.3));
+      ctx.strokeStyle = c.dark;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(32, 55);
+      ctx.lineTo(32, 32);
+      ctx.stroke();
+      ellipse(ctx, 23, 46, 9, 4, c.extra);
+      ellipse(ctx, 41, 43, 9, 4, c.extra);
+      ellipse(ctx, 32, 27, 13, 15, mix(c.main, '#000000', 0.25));
+      ellipse(ctx, 32, 26, 12, 14, c.main);
+      ellipse(ctx, 28, 21, 4.5, 6, c.light);
+      ctx.strokeStyle = mix(c.main, '#000000', 0.35);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(32, 13);
+      ctx.lineTo(32, 38);
+      ctx.stroke();
       break;
     }
     case 'mole': {

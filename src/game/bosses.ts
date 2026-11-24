@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import * as C from './constants';
-import { angleTo, moveAt, type BossState, type Enemy, type EnemyWorld, type StunReason } from './enemies';
+import { angleTo, distTo, moveAt, type BossState, type Enemy, type EnemyWorld, type StunReason } from './enemies';
 import type { BossPattern } from './season';
 
 /**
@@ -114,6 +114,12 @@ function updateFacing(e: Enemy, b: BossState, w: EnemyWorld, dt: number): void {
 }
 
 function hover(e: Enemy, w: EnemyWorld): void {
+  // Росянка укоренилась — не двигается, только покачивается.
+  if (e.boss?.id === 'tropics') {
+    e.vx = 0;
+    e.vy = 0;
+    return;
+  }
   const targetX = Phaser.Math.Clamp(w.playerX, w.minX + 90, w.maxX - 90);
   const targetY = w.arenaTop + 300 + Math.sin(e.wobble * 1.3) * 26;
   e.vx = Phaser.Math.Clamp((targetX - e.x) * 1.2, -e.speed, e.speed);
@@ -202,6 +208,13 @@ function runPatternStep(e: Enemy, b: BossState, w: EnemyWorld): void {
       runCharge(e, b, w);
       return;
     }
+    case 'bloom': {
+      bloom(e, b, w);
+      e.squash = 0.35;
+      b.stepTimer = 0.6;
+      endPattern(e, b, w);
+      return;
+    }
     default:
       endPattern(e, b, w);
   }
@@ -225,4 +238,38 @@ function runCharge(e: Enemy, b: BossState, w: EnemyWorld): void {
     return;
   }
   b.stepTimer = 0.55;
+}
+
+// --- Хищная росянка: бутоны -----------------------------------------------------------
+
+/** Росянка выращивает бутоны по арене — подальше от себя и от камней. */
+function bloom(e: Enemy, b: BossState, w: EnemyWorld): void {
+  const room = C.ROSE_MAX_BUDS - w.countKind('bud');
+  const n = Math.min(room, C.ROSE_BUDS[b.phase2 ? 1 : 0]);
+  for (let i = 0; i < n; i++) {
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const x = Phaser.Math.Between(w.minX + 80, w.maxX - 80);
+      const y = Phaser.Math.Between(w.arenaTop + 260, w.arenaBottom - 90);
+      if (Math.hypot(x - e.x, y - e.y) < 170 || w.rockNear(x, y, 40)) continue;
+      w.spawnMinion('bud', x, y);
+      break;
+    }
+  }
+}
+
+/** Бутон стоит на месте и лечит росянку; во второй фазе ещё и стреляет. */
+export function thinkBud(e: Enemy, w: EnemyWorld, dt: number): void {
+  e.vx = 0;
+  e.vy = 0;
+  if (e.timer <= 0) {
+    e.timer = 1;
+    e.squash = 0.18;
+    w.healBoss(C.ROSE_BUD_HEAL, e);
+  }
+  if (!w.bossEnraged()) return;
+  e.aim = Math.min(e.aim, C.ROSE_BUD_SHOT_INTERVAL) - dt;
+  if (e.aim <= 0 && distTo(e, w) < 520) {
+    e.aim = C.ROSE_BUD_SHOT_INTERVAL;
+    w.fireShot(e.x, e.y - 20, angleTo(e, w), 180, false);
+  }
 }
