@@ -474,6 +474,7 @@ const ENEMY_COLORS: Record<EnemyKind, CreatureColors> = {
   mole: { main: '#7a5a48', dark: '#4a3428', light: '#e8a8a0', extra: '#ff8aa0' },
   dummy: { main: '#e8453c', dark: '#9a6a42', light: '#f8efe0', extra: '#c48f5c' },
   bud: { main: '#e0457b', dark: '#2f7d3a', light: '#ff9ac0', extra: '#5dbb63' },
+  egg: { main: '#efe2c4', dark: '#b8a47a', light: '#ffffff', extra: '#8a5a7a' },
 };
 
 /** Основной цвет врага — для частиц при смерти. */
@@ -721,6 +722,15 @@ function drawEnemy(ctx: Ctx, kind: EnemyKind, c: CreatureColors): void {
       ellipse(ctx, 32, 26, 11.5, 11.5, c.main);
       ellipse(ctx, 32, 26, 7.5, 7.5, c.light);
       ellipse(ctx, 32, 26, 3.5, 3.5, c.main);
+      break;
+    }
+    case 'egg': {
+      // Кожистое яйцо с пятнами.
+      ellipse(ctx, 32, 54, 13, 4, 'rgba(40,30,30,0.35)');
+      ellipse(ctx, 32, 38, 14, 18, c.dark);
+      ellipse(ctx, 32, 37, 13, 17, c.main);
+      ellipse(ctx, 27, 30, 4, 6, c.light);
+      for (const [x, y, r] of [[37, 33, 3], [29, 44, 2.5], [38, 46, 2], [33, 25, 1.8]]) ellipse(ctx, x, y, r, r * 0.8, c.extra);
       break;
     }
     case 'bud': {

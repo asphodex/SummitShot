@@ -839,6 +839,7 @@ export class GameScene extends Phaser.Scene {
       rockNear: (x, y, r) => this.obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < o.r + r),
       breakPillar: (x, y, r) => this.breakPillar(x, y, r),
       regrowPillars: () => this.regrowPillars(),
+      hatchEgg: (e, kind, count) => this.hatchEgg(e, kind, count),
       healBoss: (fraction, from) => this.healBoss(fraction, from),
       bossEnraged: () => !!this.boss?.boss?.phase2,
       countKind: (kind) => this.enemies.filter((e) => !e.dead && e.kind === kind).length,
@@ -854,6 +855,19 @@ export class GameScene extends Phaser.Scene {
     this.popText(boss.x + Phaser.Math.Between(-30, 30), boss.y - boss.radius * 1.6, `+${heal}`, '#7fff9f', 16);
     this.sparks.particleTint = 0x7fff9f;
     this.sparks.emitParticleAt(from.x, from.y - 30, 3);
+  }
+
+  /** Яйцо скорпиона лопается — выбегают детёныши. Без опыта: яйцо нужно было разбить раньше. */
+  private hatchEgg(egg: Enemy, kind: EnemyKind, count: number): void {
+    egg.dead = true;
+    egg.sprite.destroy();
+    egg.shadow.destroy();
+    this.puff(egg.x, egg.y - 10, 0xefe2c4, 12);
+    sfx.kill();
+    for (let i = 0; i < count; i++) {
+      const m = this.createEnemy(kind, egg.x + (i - (count - 1) / 2) * 24, egg.y);
+      m.awake = true;
+    }
   }
 
   private healAround(healer: Enemy, radius: number, fraction: number): void {
@@ -1776,7 +1790,10 @@ export class GameScene extends Phaser.Scene {
     if (e.kind === 'mole') this.syncMole(e, dt);
     if (isShielded(e)) e.sprite.setScale(s * 1.1, s * 0.7);
     if (isBossStunned(e)) this.syncStunnedBoss(e);
-    if (e.kind === 'boss') this.drawBossFx(e);
+    if (e.kind === 'boss') {
+      this.syncBurrow(e);
+      this.drawBossFx(e);
+    }
 
     // Замах перед атакой — мигание красным, чтобы успеть увернуться.
     const windup = e.state === 'windup' && Math.floor(this.time.now / 90) % 2 === 0;
@@ -1809,6 +1826,20 @@ export class GameScene extends Phaser.Scene {
       this.sparks.particleTint = 0xffe066;
       this.sparks.emitParticleAt(e.x + Math.cos(a) * e.radius * 0.7, e.y - e.radius * 1.6 + Math.sin(a) * 8, 1);
     }
+  }
+
+  /** Зарывшийся босс — большой холмик песка, за ним пыль. */
+  private syncBurrow(e: Enemy): void {
+    const hidden = isHidden(e);
+    const key = hidden ? 'mound' : biomeKey(this.plan.biome, 'boss');
+    if (e.sprite.texture.key !== key) {
+      e.sprite.setTexture(key).setOrigin(0.5, hidden ? 0.6 : 0.75);
+      this.puff(e.x, e.y, toColor(this.plan.biome.groundLight), 12);
+    }
+    if (!hidden) return;
+    e.sprite.setScale(2.6 + Math.sin(this.time.now / 60) * 0.1, 2.4);
+    e.shadow.setVisible(false);
+    if (Math.random() < 0.5) this.dust.emitParticleAt(e.x + Phaser.Math.Between(-30, 30), e.y, 1);
   }
 
   /** Панцирь краба — дуга с той стороны, откуда стрелы отскакивают. Перевёрнутый краб — вверх ногами. */
@@ -1853,7 +1884,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private onBossStunned(e: Enemy, reason: StunReason): void {
-    const text = { flip: 'Перевернулся!', wall: 'Оглушён!', rest: 'Выдохся!', buds: 'Бутоны сбиты!', pillar: 'Лёд вдребезги!' }[reason];
+    const text = { flip: 'Перевернулся!', wall: 'Оглушён!', rest: 'Выдохся!', buds: 'Бутоны сбиты!', pillar: 'Лёд вдребезги!', stuck: 'Застрял!' }[reason];
     this.popText(e.x, e.y - e.radius * 1.9, text, '#ffe066', 26);
     sfx.stun();
     this.sparks.particleTint = 0xffe066;

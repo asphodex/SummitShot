@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import type { Temperature } from './daycycle';
 import type { BossPattern, EnemyKind } from './season';
-import { thinkBoss, thinkBud } from './bosses';
+import { thinkBoss, thinkBud, thinkEgg } from './bosses';
 
 /** Класс врага — в каждом уровне стараемся смешать разные классы. */
 export type EnemyClass = 'melee' | 'ranged' | 'flyer' | 'tank' | 'special';
@@ -43,6 +43,8 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
   dummy: { cls: 'special', common: false, unlock: 99, pack: 1, hp: 20, speed: 0, radius: 18, damage: 0, xp: 2, flying: false, temp: 'neutral' },
   // Бутон росянки: только на арене босса (unlock 99 — в обычные уровни не попадает).
   bud: { cls: 'special', common: false, unlock: 99, pack: 1, hp: 28, speed: 0, radius: 17, damage: 0, xp: 2, flying: false, temp: 'neutral' },
+  // Яйцо скорпиона: только на арене босса.
+  egg: { cls: 'special', common: false, unlock: 99, pack: 1, hp: 24, speed: 0, radius: 15, damage: 0, xp: 1, flying: false, temp: 'neutral' },
   // Общие — открываются по ходу сезона и встречаются везде.
   gnat: { cls: 'flyer', common: true, unlock: 2, pack: 4, hp: 7, speed: 175, radius: 9, damage: 6, xp: 1, flying: true, temp: 'warm' },
   healer: { cls: 'special', common: true, unlock: 5, pack: 1, hp: 26, speed: 85, radius: 14, damage: 8, xp: 8, flying: false, temp: 'neutral' },
@@ -53,6 +55,7 @@ export const ALL_ENEMY_KINDS = Object.keys(ENEMY_DEFS) as EnemyKind[];
 
 /** Крот под землёй — в него нельзя попасть и он не кусает. */
 export function isHidden(e: Enemy): boolean {
+  if (e.kind === 'boss') return e.state === 'under' || e.state === 'rising';
   return e.kind === 'mole' && e.state === 'under';
 }
 
@@ -159,10 +162,12 @@ export interface EnemyWorld {
   breakPillar(x: number, y: number, r: number): boolean;
   /** Вырастить разбитые ледяные колонны заново. */
   regrowPillars(): void;
+  /** Яйцо вылупилось: убрать его и выпустить детёнышей. */
+  hatchEgg(e: Enemy, kind: EnemyKind, count: number): void;
 }
 
 /** Почему босс оглушён: выдохся после серии атак или врезался в стену тараном. */
-export type StunReason = 'rest' | 'wall' | 'flip' | 'buds' | 'pillar';
+export type StunReason = 'rest' | 'wall' | 'flip' | 'buds' | 'pillar' | 'stuck';
 
 export function angleTo(e: Enemy, w: EnemyWorld): number {
   return Math.atan2(w.playerY - e.y, w.playerX - e.x);
@@ -197,6 +202,7 @@ export function thinkEnemy(e: Enemy, w: EnemyWorld, dt: number): void {
     case 'mole': return thinkMole(e, w);
     case 'dummy': return thinkDummy(e);
     case 'bud': return thinkBud(e, w, dt);
+    case 'egg': return thinkEgg(e, w);
     case 'boss': return thinkBoss(e, w, dt);
   }
 }

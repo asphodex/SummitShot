@@ -170,6 +170,18 @@ export const ROSE_BUD_SHOT_INTERVAL = 2.4;
 export const ROSE_BUDS_STUN = 3;
 /** Снежный як: разбив тараном ледяную колонну, оглушён на столько секунд. */
 export const YAK_PILLAR_STUN = 3;
+/** Скорпион-матриарх: сколько секунд ползёт под землёй за героем (1-я / 2-я фаза) и с какой скоростью. */
+export const SCORP_BURROW_TIME = [1.8, 1.4];
+export const SCORP_BURROW_SPEED = 250;
+/** Перед выныриванием — круг-предупреждение: радиус и время до удара. */
+export const SCORP_EMERGE_RADIUS = 95;
+export const SCORP_EMERGE_DELAY = 0.8;
+/** Вынырнув, скорпион застревает в песке на столько секунд. */
+export const SCORP_STUCK_STUN = 1.8;
+/** Яйца: сколько за раз (1-я / 2-я фаза), сколько всего и через сколько секунд вылупляются. */
+export const SCORP_EGGS = [3, 4];
+export const SCORP_MAX_EGGS = 6;
+export const SCORP_EGG_HATCH = 5;
 export const ENEMY_SHOT_RADIUS = 9;
 export const HIGH_SHOT_HEIGHT = 26;
 

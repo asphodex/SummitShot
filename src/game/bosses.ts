@@ -1,7 +1,11 @@
 import Phaser from 'phaser';
 import * as C from './constants';
 import { angleTo, distTo, moveAt, type BossState, type Enemy, type EnemyWorld, type StunReason } from './enemies';
-import type { BossPattern } from './season';
+import type { BossPattern, EnemyKind } from './season';
+
+/** Кто вылупляется из яйца скорпиона и сколько. */
+const HATCH_KIND: EnemyKind = 'bomber';
+const HATCH_COUNT = 2;
 
 /**
  * ИИ боссов. Общий цикл: босс в обороне (получает часть урона) и атакует паттернами;
@@ -71,7 +75,7 @@ export function thinkBoss(e: Enemy, w: EnemyWorld, dt: number): void {
   }
 
   updateFacing(e, b, w, dt);
-  if (b.pattern !== 'charge') hover(e, w);
+  if (b.pattern !== 'charge' && b.pattern !== 'burrow') hover(e, w);
 
   if (!b.pattern) {
     b.cooldown -= dt;
@@ -102,6 +106,8 @@ export function thinkBoss(e: Enemy, w: EnemyWorld, dt: number): void {
     if (b.pattern === 'charge' && e.state === 'windup') {
       e.squash = Math.sin(e.wobble * 50) * 0.06;
     }
+    // Под землёй скорпион ползёт за героем.
+    if (b.pattern === 'burrow' && e.state === 'under') moveAt(e, angleTo(e, w), C.SCORP_BURROW_SPEED);
     return;
   }
   runPatternStep(e, b, w);
@@ -214,6 +220,17 @@ function runPatternStep(e: Enemy, b: BossState, w: EnemyWorld): void {
       runCharge(e, b, w);
       return;
     }
+    case 'burrow': {
+      runBurrow(e, b, w);
+      return;
+    }
+    case 'eggs': {
+      layEggs(e, b, w);
+      e.squash = 0.35;
+      b.stepTimer = 0.5;
+      endPattern(e, b, w);
+      return;
+    }
     case 'bloom': {
       bloom(e, b, w);
       e.squash = 0.35;
@@ -278,4 +295,68 @@ export function thinkBud(e: Enemy, w: EnemyWorld, dt: number): void {
     e.aim = C.ROSE_BUD_SHOT_INTERVAL;
     w.fireShot(e.x, e.y - 20, angleTo(e, w), 180, false);
   }
+}
+
+// --- Скорпион-матриарх: подкоп и яйца --------------------------------------------------
+
+/**
+ * Подкоп: зарывается → ползёт за героем → останавливается, под ним круг-предупреждение →
+ * выныривает с ударом. Во второй фазе ныряет дважды. Потом застревает в песке (окно для урона).
+ */
+function runBurrow(e: Enemy, b: BossState, w: EnemyWorld): void {
+  const phase = (b.step - 1) % 3;
+  if (phase === 0) {
+    e.state = 'under';
+    e.squash = 0.4;
+    b.stepTimer = C.SCORP_BURROW_TIME[b.phase2 ? 1 : 0];
+    return;
+  }
+  if (phase === 1) {
+    e.state = 'rising';
+    e.vx = 0;
+    e.vy = 0;
+    w.spawnBlast(e.x, e.y, C.SCORP_EMERGE_RADIUS, C.SCORP_EMERGE_DELAY);
+    b.stepTimer = C.SCORP_EMERGE_DELAY;
+    return;
+  }
+  e.state = 'idle';
+  e.squash = 0.5;
+  w.shake(0.015, 200);
+  if (b.phase2 && b.step < 6) {
+    b.stepTimer = 0.35;
+    return;
+  }
+  stunBoss(e, w, C.SCORP_STUCK_STUN, 'stuck');
+}
+
+/** Яйца разлетаются вокруг скорпиона. */
+function layEggs(e: Enemy, b: BossState, w: EnemyWorld): void {
+  const room = C.SCORP_MAX_EGGS - w.countKind('egg');
+  const n = Math.min(room, C.SCORP_EGGS[b.phase2 ? 1 : 0]);
+  for (let i = 0; i < n; i++) {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = 110 + Math.random() * 70;
+      const x = Phaser.Math.Clamp(e.x + Math.cos(a) * d, w.minX + 40, w.maxX - 40);
+      const y = Phaser.Math.Clamp(e.y + Math.sin(a) * d, w.arenaTop + 240, w.arenaBottom - 60);
+      if (w.rockNear(x, y, 30)) continue;
+      w.spawnMinion('egg', x, y);
+      break;
+    }
+  }
+}
+
+/** Яйцо лежит и вылупляется через SCORP_EGG_HATCH секунд; перед этим мигает красным. */
+export function thinkEgg(e: Enemy, w: EnemyWorld): void {
+  e.vx = 0;
+  e.vy = 0;
+  if (e.state === 'idle') {
+    e.state = 'egg';
+    e.timer = C.SCORP_EGG_HATCH;
+  }
+  if (e.timer < 1.2) {
+    e.state = 'windup';
+    e.squash = Math.sin(e.wobble * 40) * 0.12;
+  }
+  if (e.timer <= 0) w.hatchEgg(e, HATCH_KIND, HATCH_COUNT);
 }

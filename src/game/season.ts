@@ -18,12 +18,18 @@ export type EnemyKind =
   /** Учебная мишень — только на уровне 0. */
   | 'dummy'
   /** Бутон Хищной росянки — появляется только на её арене. */
-  | 'bud';
+  | 'bud'
+  /** Яйцо Скорпиона-матриарха — вылупляется, если не разбить вовремя. */
+  | 'egg';
 export type AmbientKind = 'motes' | 'leaves' | 'snow' | 'dust' | 'embers';
 export type TreeShape = 'palm' | 'bush' | 'pine' | 'cactus' | 'spire';
 export type BossPattern = 'burst' | 'fan' | 'spiral' | 'charge' | 'summon' | 'sweep' | 'meteor'
   /** Росянка выращивает бутоны, которые её лечат. */
-  | 'bloom';
+  | 'bloom'
+  /** Скорпион зарывается и выныривает под героем. */
+  | 'burrow'
+  /** Скорпион откладывает яйца. */
+  | 'eggs';
 
 /** Палитра и содержимое одного биома. Цвета — CSS-строки для canvas. */
 export interface Biome {
@@ -104,7 +110,7 @@ const ISLAND: Season = {
       treeShape: 'cactus', pool: '#d9b06a', poolLight: '#f0d59a', poolHurts: false,
       accent: '#ffd25f', fog: '#ffe2bf', ambient: 'dust',
       enemies: ['shooter', 'bomber'],
-      boss: { name: 'Скорпион-матриарх', color: '#3a3248', colorDark: '#1c1726', patterns: ['fan', 'sweep', 'summon', 'charge'], temp: 'warm' },
+      boss: { name: 'Скорпион-матриарх', color: '#3a3248', colorDark: '#1c1726', patterns: ['fan', 'burrow', 'sweep', 'eggs', 'charge'], temp: 'warm' },
     },
     {
       id: 'caldera', name: 'Кальдера',
