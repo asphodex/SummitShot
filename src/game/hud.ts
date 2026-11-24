@@ -12,7 +12,7 @@ export interface HudInfo {
   run: RunState;
   stamina: number;
   progress: number;
-  boss: { name: string; hp: number; maxHp: number } | null;
+  boss: { name: string; hp: number; maxHp: number; stunned: boolean } | null;
 }
 
 /** Интерфейс поверх игры: здоровье, выносливость, опыт, прогресс уровня, босс. */
@@ -102,7 +102,9 @@ export class Hud {
     }
     this.bossText.setVisible(true).setText(info.boss.name);
     const w = 440;
-    this.bar(screenW / 2 - w / 2, 76, w, 14, info.boss.hp / info.boss.maxHp, 0xffb03f);
+    // Оглушённый босс — полоска вспыхивает жёлтым: самое время бить.
+    const flash = info.boss.stunned && Math.floor(this.scene.time.now / 120) % 2 === 0;
+    this.bar(screenW / 2 - w / 2, 76, w, 14, info.boss.hp / info.boss.maxHp, flash ? 0xfff066 : 0xffb03f);
   }
 
   private drawAbilities(run: RunState): void {

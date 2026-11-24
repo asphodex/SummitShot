@@ -142,6 +142,17 @@ export const FINAL_BOSS_HP_MUL = 1.6;
 export const BOSS_HP_BOOST_FIRST = 3;
 export const BOSS_HP_BOOST_LAST = 5;
 export const BOSS_PHASE2_AT = 0.5;
+/**
+ * Окно для наказания: обычно босс в обороне и получает только часть урона,
+ * а оглушённый — повышенный. Так выгоднее пережить атаку и бить в окно, чем просто затыкивать.
+ */
+export const BOSS_GUARD_DAMAGE_MUL = 0.6;
+export const BOSS_STUN_DAMAGE_MUL = 2;
+/** После стольких атак подряд босс выдыхается и оглушён на BOSS_REST_TIME секунд. */
+export const BOSS_ATTACKS_PER_REST = 3;
+export const BOSS_REST_TIME = 2.2;
+/** Таран в стену или камень оглушает босса на столько секунд. */
+export const BOSS_WALL_STUN = 1.8;
 export const ENEMY_SHOT_RADIUS = 9;
 export const HIGH_SHOT_HEIGHT = 26;
 

@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import * as C from './constants';
 import { Chase } from './chase';
 import { showChoice } from './choice';
+import { bossDamageMul, isBossStunned } from './bosses';
 import {
   ENEMY_DEFS,
   initialState,
@@ -10,6 +11,7 @@ import {
   thinkEnemy,
   type Enemy,
   type EnemyWorld,
+  type StunReason,
 } from './enemies';
 import { isDawn, nightness, phaseHint, phaseOf, skyColor, strengthFor, type DayPhase } from './daycycle';
 import { Hud } from './hud';
@@ -677,6 +679,7 @@ export class GameScene extends Phaser.Scene {
     e.flying = false;
     e.boss = {
       name: b.boss.name, patterns: b.boss.patterns, pattern: null, lastPattern: null,
+      id: b.id.replace(/^dusk-/, ''), stun: 0, attacks: 0,
       cooldown: 1.5, step: 0, stepTimer: 0, spin: 0, phase2: false, minion: b.enemies[0],
     };
     return e;
@@ -778,6 +781,7 @@ export class GameScene extends Phaser.Scene {
         this.killEnemy(e);
       },
       healAround: (healer, radius, fraction) => this.healAround(healer, radius, fraction),
+      bossStunned: (e, reason) => this.onBossStunned(e, reason),
     };
   }
 
@@ -855,7 +859,7 @@ export class GameScene extends Phaser.Scene {
       stamina: this.player.stamina,
       progress: Phaser.Math.Clamp(1 - (this.player.y - C.EXIT_Y) / (this.plan.length - 130 - C.EXIT_Y), 0, 1),
       boss: this.boss && this.arenaLocked && !this.boss.dead
-        ? { name: this.boss.boss?.name ?? '', hp: this.boss.hp, maxHp: this.boss.maxHp }
+        ? { name: this.boss.boss?.name ?? '', hp: this.boss.hp, maxHp: this.boss.maxHp, stunned: isBossStunned(this.boss) }
         : null,
     }, dt);
   }
@@ -1595,7 +1599,7 @@ export class GameScene extends Phaser.Scene {
       if (e.kind === 'sniper' && e.state === 'aim') this.drawAimLine(e);
 
       const reach = e.radius + pr - 4;
-      const canBite = e.damage > 0 && e.hop < 8 && !isHidden(e);
+      const canBite = e.damage > 0 && e.hop < 8 && !isHidden(e) && !isBossStunned(e);
       if (canBite && Math.abs(e.x - p.x) < reach && Math.abs(e.y - p.y) < reach && Math.hypot(e.x - p.x, e.y - p.y) < reach) {
         this.applyThorns(e);
         this.hurtPlayer(e.damage * power, e.x, e.y);
@@ -1696,15 +1700,18 @@ export class GameScene extends Phaser.Scene {
       .setScale(s * (1 + e.squash * 0.6 - idle), s * (1 - e.squash + idle))
       .setDepth(C.DEPTH.world + e.y);
     if (e.flying) e.sprite.setRotation(Math.sin(e.wobble * 12) * 0.12);
+    else if (e.kind === 'boss') e.sprite.setRotation(0);
 
     if (e.kind === 'mole') this.syncMole(e, dt);
     if (isShielded(e)) e.sprite.setScale(s * 1.1, s * 0.7);
+    if (isBossStunned(e)) this.syncStunnedBoss(e);
 
     // Замах перед атакой — мигание красным, чтобы успеть увернуться.
     const windup = e.state === 'windup' && Math.floor(this.time.now / 90) % 2 === 0;
     if (isHidden(e)) e.sprite.setTint(toColor(this.plan.biome.groundDark)).setTintMode(Phaser.TintModes.MULTIPLY);
     else if (isShielded(e)) e.sprite.setTint(0x9a9aa8).setTintMode(Phaser.TintModes.MULTIPLY);
     else if (e.flash > 0) e.sprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+    else if (isBossStunned(e)) e.sprite.setTint(0xfff0b0).setTintMode(Phaser.TintModes.MULTIPLY);
     else if (windup) e.sprite.setTint(0xff5a4a).setTintMode(Phaser.TintModes.FILL);
     else if (e.slow > 0) e.sprite.setTint(0x9fe0ff).setTintMode(Phaser.TintModes.MULTIPLY);
     else if (e.poison > 0) e.sprite.setTint(0xa8ff8a).setTintMode(Phaser.TintModes.MULTIPLY);
@@ -1719,6 +1726,25 @@ export class GameScene extends Phaser.Scene {
     const visible = this.isOnScreen(e.y);
     e.sprite.setVisible(visible);
     if (e.kind !== 'mole' || !visible) e.shadow.setVisible(visible);
+  }
+
+  /** Оглушённый босс покачивается, над головой кружат искры. */
+  private syncStunnedBoss(e: Enemy): void {
+    const t = this.time.now / 1000;
+    e.sprite.setRotation(Math.sin(t * 7) * 0.1);
+    if (Math.random() < 0.25) {
+      const a = t * 6 + Math.random();
+      this.sparks.particleTint = 0xffe066;
+      this.sparks.emitParticleAt(e.x + Math.cos(a) * e.radius * 0.7, e.y - e.radius * 1.6 + Math.sin(a) * 8, 1);
+    }
+  }
+
+  private onBossStunned(e: Enemy, reason: StunReason): void {
+    const text = reason === 'wall' ? 'Оглушён!' : 'Выдохся!';
+    this.popText(e.x, e.y - e.radius * 1.9, text, '#ffe066', 26);
+    sfx.stun();
+    this.sparks.particleTint = 0xffe066;
+    this.sparks.explode(16, e.x, e.y - e.radius);
   }
 
   /** Под землёй крот — бегущий холмик земли; наверху — сам крот. */
@@ -1738,7 +1764,8 @@ export class GameScene extends Phaser.Scene {
     if (!e.awake && e.kind !== 'boss') this.wake(e);
     const isPoison = source === 'poison';
     const crit = source === 'arrow' && Math.random() < this.run.critChance;
-    const dmg = Math.max(1, Math.round((damage * (crit ? 2 : 1)) / this.strengthOf(e)));
+    const bossMul = bossDamageMul(e);
+    const dmg = Math.max(1, Math.round((damage * (crit ? 2 : 1) * bossMul) / this.strengthOf(e)));
     e.hp -= dmg;
     this.run.stats.damageDealt += dmg;
     if (crit) this.run.stats.crits += 1;
@@ -1750,8 +1777,10 @@ export class GameScene extends Phaser.Scene {
     }
     if (!isPoison && this.has('poison')) e.poison = C.POISON_TIME;
 
-    const color = isPoison ? '#a8ff8a' : crit ? '#ffd23f' : '#ffffff';
-    this.popText(e.x + Phaser.Math.Between(-10, 10), e.y - 40 - e.hop, `${dmg}`, color, isPoison ? 14 : crit ? 24 : 18);
+    // По боссу в обороне цифры серые и мелкие, по оглушённому — оранжевые и крупные.
+    const color = isPoison ? '#a8ff8a' : crit ? '#ffd23f' : bossMul > 1 ? '#ff9a3f' : bossMul < 1 ? '#b8b8c4' : '#ffffff';
+    const size = isPoison ? 14 : crit || bossMul > 1 ? 24 : bossMul < 1 ? 15 : 18;
+    this.popText(e.x + Phaser.Math.Between(-10, 10), e.y - 40 - e.hop, `${dmg}`, color, size);
     if (!isPoison) {
       sfx.hit();
       this.sparks.particleTint = 0xffffff;
