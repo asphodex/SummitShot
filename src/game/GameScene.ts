@@ -3,7 +3,7 @@ import * as C from './constants';
 import { Chase } from './chase';
 import { LavaFlood } from './lavaflood';
 import { showChoice } from './choice';
-import { bossDamageMul, bossDeflects, isBossStunned, stunBoss } from './bosses';
+import { bossDamageMul, bossDeflects, bossHpMul, isBossStunned, stunBoss } from './bosses';
 import {
   ENEMY_DEFS,
   initialState,
@@ -728,7 +728,8 @@ export class GameScene extends Phaser.Scene {
     const b = this.plan.biome;
     // Босс подчиняется тому же правилу роста HP, что и обычные враги; финальный — крупнее.
     const final = this.isFinalLevel();
-    const hp = Math.round(TUNING.enemies.bossBaseHp * enemyHpMultiplier(this.run) * (final ? TUNING.enemies.finalBossHpMul : 1) * this.bossHpBoost());
+    const hp = Math.round(TUNING.enemies.bossBaseHp * enemyHpMultiplier(this.run) * (final ? TUNING.enemies.finalBossHpMul : 1)
+      * this.bossHpBoost() * bossHpMul(b.id.replace(/^dusk-/, '')));
     const e = this.createEnemy(b.enemies[0], arena.bossX, arena.bossY);
     e.kind = 'boss';
     e.state = 'idle';
@@ -884,7 +885,7 @@ export class GameScene extends Phaser.Scene {
     lava.update(dt);
     lava.draw();
     const p = this.player;
-    if (!lava.isSafe(p.x, p.y)) this.hurtPlayer(Math.round(this.run.maxHp * C.LAVA_FLOOD_HIT));
+    if (!lava.isSafe(p.x, p.y)) this.hurtPlayer(Math.round(this.run.maxHp * TUNING.bosses.lava.hit));
     if (lava.risen && !lava.isSafe(p.x, p.y) && Math.random() < 0.3) {
       this.chunks.particleTint = 0xff7a2f;
       this.chunks.emitParticleAt(p.x, p.y, 1);
@@ -1896,11 +1897,11 @@ export class GameScene extends Phaser.Scene {
     const cy = e.y - e.radius * 0.45;
     g.lineStyle(9, toColor(this.plan.biome.boss.colorDark), 0.85);
     g.beginPath();
-    g.arc(e.x, cy, r, b.facing - C.CRAB_SHELL_ARC, b.facing + C.CRAB_SHELL_ARC);
+    g.arc(e.x, cy, r, b.facing - TUNING.bosses.crab.shellArc, b.facing + TUNING.bosses.crab.shellArc);
     g.strokePath();
     g.lineStyle(3, 0xfff0d0, 0.6);
     g.beginPath();
-    g.arc(e.x, cy, r + 4, b.facing - C.CRAB_SHELL_ARC * 0.8, b.facing + C.CRAB_SHELL_ARC * 0.8);
+    g.arc(e.x, cy, r + 4, b.facing - TUNING.bosses.crab.shellArc * 0.8, b.facing + TUNING.bosses.crab.shellArc * 0.8);
     g.strokePath();
   }
 
@@ -2022,7 +2023,7 @@ export class GameScene extends Phaser.Scene {
     if (e.kind === 'boss') this.onBossDefeated(e);
     // Последний бутон сбит — росянка беззащитна.
     if (e.kind === 'bud' && this.boss && !this.boss.dead && !this.enemies.some((o) => !o.dead && o.kind === 'bud')) {
-      stunBoss(this.boss, this.world, C.ROSE_BUDS_STUN, 'buds');
+      stunBoss(this.boss, this.world, TUNING.bosses.sundew.budsStun, 'buds');
     }
   }
 
@@ -2316,10 +2317,10 @@ export class GameScene extends Phaser.Scene {
   private runChoices(onDone: () => void): void {
     if (this.pendingAbility) {
       this.pendingAbility = false;
-      const options = rollChoices(ABILITIES, this.run, this.bossBonus ? C.BOSS_BONUS_CHOICES : 3);
+      const options = rollChoices(ABILITIES, this.run, this.bossBonus ? TUNING.bosses.bonusChoices : 3);
       if (options.length > 0) {
         this.mode = 'choice';
-        const title = this.bossBonus ? `${this.bossBonus} Абилка на выбор из ${C.BOSS_BONUS_CHOICES}` : 'Награда за босса — новая абилка';
+        const title = this.bossBonus ? `${this.bossBonus} Абилка на выбор из ${TUNING.bosses.bonusChoices}` : 'Награда за босса — новая абилка';
         showChoice(this, title, options, (c) => {
           c.apply(this.run);
           this.runChoices(onDone);
@@ -2417,7 +2418,7 @@ export class GameScene extends Phaser.Scene {
   /** Без урона или быстро — за это абилка выбирается из 4. */
   private masteryBonus(): string | null {
     if (this.run.stats.damageTaken === this.bossStartDamage) return 'Без единой царапины!';
-    if (this.levelTime - this.bossStartTime < C.BOSS_FAST_TIME) return 'Молниеносно!';
+    if (this.levelTime - this.bossStartTime < TUNING.bosses.fastWinTime) return 'Молниеносно!';
     return null;
   }
 

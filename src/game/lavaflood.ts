@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import * as C from './constants';
+import { TUNING } from './tuning';
 
 interface Island {
   x: number;
@@ -23,7 +24,7 @@ export class LavaFlood {
   private islands: Island[] = [];
   private level = 0;
   private time = 0;
-  private shiftTimer: number = C.LAVA_SHIFT_TIME;
+  private shiftTimer: number = TUNING.bosses.lava.shiftTime;
   private readonly g: Phaser.GameObjects.Graphics;
 
   constructor(
@@ -45,7 +46,7 @@ export class LavaFlood {
 
   update(dt: number): void {
     this.time += dt;
-    this.level = Math.min(1, this.level + dt / C.LAVA_RISE_TIME);
+    this.level = Math.min(1, this.level + dt / TUNING.bosses.lava.riseTime);
     for (const i of this.islands) {
       i.grow = Math.min(1, i.grow + dt * 2.5);
       if (i.sinking !== null) i.sinking -= dt;
@@ -54,7 +55,7 @@ export class LavaFlood {
 
     this.shiftTimer -= dt;
     if (this.shiftTimer <= 0) {
-      this.shiftTimer = C.LAVA_SHIFT_TIME;
+      this.shiftTimer = TUNING.bosses.lava.shiftTime;
       this.shift();
     }
   }
@@ -62,7 +63,7 @@ export class LavaFlood {
   /** Старые острова трескаются, новые всплывают подальше от них. */
   private shift(): void {
     const old = this.islands.filter((i) => i.sinking === null);
-    for (const i of old) i.sinking = C.LAVA_SINK_TIME;
+    for (const i of old) i.sinking = TUNING.bosses.lava.sinkTime;
     this.islands.push(...this.pickIslands(old));
   }
 
@@ -72,7 +73,7 @@ export class LavaFlood {
     // Первый набор — один остров под героем, чтобы лава не застала врасплох.
     const first = avoid.length === 1 && this.islands.length === 0 ? avoid[0] : null;
     if (first) result.push(this.island(first.x, first.y));
-    for (let attempt = 0; attempt < 80 && result.length < C.LAVA_ISLANDS; attempt++) {
+    for (let attempt = 0; attempt < 80 && result.length < TUNING.bosses.lava.islands; attempt++) {
       const x = Phaser.Math.Between(a.left + ISLAND_RX, a.right - ISLAND_RX);
       const y = Phaser.Math.Between(a.top + ISLAND_RY, a.bottom - ISLAND_RY);
       const tooClose = [...result, ...(first ? [] : avoid)].some((p) => Math.hypot(p.x - x, (p.y - y) * 1.4) < ISLAND_RX * 2.1);
@@ -120,7 +121,7 @@ export class LavaFlood {
     for (const i of this.islands) {
       const sinking = i.sinking !== null;
       const blink = sinking && Math.floor(this.time * 10) % 2 === 0;
-      const k = i.grow * (i.sinking !== null ? Math.max(0.35, i.sinking / C.LAVA_SINK_TIME) : 1);
+      const k = i.grow * (i.sinking !== null ? Math.max(0.35, i.sinking / TUNING.bosses.lava.sinkTime) : 1);
       g.fillStyle(0x3a2018, 1);
       g.fillEllipse(i.x, i.y + 6, ISLAND_RX * 2 * k, ISLAND_RY * 2 * k);
       g.fillStyle(blink ? 0xffb03f : this.groundColor, 1);

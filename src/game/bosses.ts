@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import * as C from './constants';
+import { TUNING } from './tuning';
 import { angleTo, distTo, moveAt, type BossState, type Enemy, type EnemyWorld, type StunReason } from './enemies';
 import type { BossPattern, EnemyKind } from './season';
 
@@ -12,6 +13,13 @@ const HATCH_COUNT = 2;
  * после серии атак или неудачного тарана он оглушён — это окно, когда его надо бить.
  */
 
+/** Множитель HP босса из config.jsonc (секция bosses.<босс>.hpMul) по биому. */
+export function bossHpMul(biomeId: string): number {
+  const b = TUNING.bosses;
+  const section = { shore: b.crab, tropics: b.sundew, alpine: b.yak, mesa: b.scorpion, caldera: b.lava }[biomeId];
+  return section?.hpMul ?? 1;
+}
+
 export function isBossStunned(e: Enemy): boolean {
   return !!e.boss && e.boss.stun > 0;
 }
@@ -21,13 +29,13 @@ export function bossDeflects(e: Enemy, fromX: number, fromY: number): boolean {
   const b = e.boss;
   if (!b || b.id !== 'shore' || b.stun > 0) return false;
   const a = Math.atan2(fromY - e.y, fromX - e.x);
-  return Math.abs(Phaser.Math.Angle.Wrap(a - b.facing)) < C.CRAB_SHELL_ARC;
+  return Math.abs(Phaser.Math.Angle.Wrap(a - b.facing)) < TUNING.bosses.crab.shellArc;
 }
 
 /** Множитель урона по боссу: в обороне меньше, оглушённому — больше. */
 export function bossDamageMul(e: Enemy): number {
   if (!e.boss) return 1;
-  return e.boss.stun > 0 ? C.BOSS_STUN_DAMAGE_MUL : C.BOSS_GUARD_DAMAGE_MUL;
+  return e.boss.stun > 0 ? TUNING.bosses.stunDamageMul : TUNING.bosses.guardDamageMul;
 }
 
 export function stunBoss(e: Enemy, w: EnemyWorld, time: number, reason: StunReason): void {
@@ -94,11 +102,11 @@ export function thinkBoss(e: Enemy, w: EnemyWorld, dt: number): void {
   if (b.pattern === 'charge' && e.state === 'charge' && e.bumped) {
     w.shake(0.015, 220);
     if (b.id === 'alpine' && w.breakPillar(e.x, e.y, e.radius + 14)) {
-      stunBoss(e, w, C.YAK_PILLAR_STUN, 'pillar');
+      stunBoss(e, w, TUNING.bosses.yak.pillarStun, 'pillar');
       return;
     }
     const flip = b.id === 'shore' && w.rockNear(e.x, e.y, e.radius + 12);
-    stunBoss(e, w, flip ? C.CRAB_FLIP_STUN : C.BOSS_WALL_STUN, flip ? 'flip' : 'wall');
+    stunBoss(e, w, flip ? TUNING.bosses.crab.flipStun : TUNING.bosses.wallStun, flip ? 'flip' : 'wall');
     return;
   }
 
@@ -108,7 +116,7 @@ export function thinkBoss(e: Enemy, w: EnemyWorld, dt: number): void {
       e.squash = Math.sin(e.wobble * 50) * 0.06;
     }
     // Под землёй скорпион ползёт за героем.
-    if (b.pattern === 'burrow' && e.state === 'under') moveAt(e, angleTo(e, w), C.SCORP_BURROW_SPEED);
+    if (b.pattern === 'burrow' && e.state === 'under') moveAt(e, angleTo(e, w), TUNING.bosses.scorpion.burrowSpeed);
     return;
   }
   runPatternStep(e, b, w);
@@ -122,7 +130,7 @@ function updateFacing(e: Enemy, b: BossState, w: EnemyWorld, dt: number): void {
     return;
   }
   const diff = Phaser.Math.Angle.Wrap(angleTo(e, w) - b.facing);
-  const max = C.CRAB_TURN_SPEED[b.phase2 ? 1 : 0] * dt;
+  const max = TUNING.bosses.crab.turnSpeed[b.phase2 ? 1 : 0] * dt;
   b.facing += Phaser.Math.Clamp(diff, -max, max);
 }
 
@@ -144,7 +152,7 @@ function endPattern(e: Enemy, b: BossState, w: EnemyWorld): void {
   b.pattern = null;
   b.cooldown = b.phase2 ? 0.75 : 1.25;
   b.attacks += 1;
-  if (b.attacks >= C.BOSS_ATTACKS_PER_REST) stunBoss(e, w, C.BOSS_REST_TIME, 'rest');
+  if (b.attacks >= TUNING.bosses.attacksPerRest) stunBoss(e, w, TUNING.bosses.restTime, 'rest');
 }
 
 function runPatternStep(e: Enemy, b: BossState, w: EnemyWorld): void {
@@ -268,8 +276,8 @@ function runCharge(e: Enemy, b: BossState, w: EnemyWorld): void {
 
 /** Росянка выращивает бутоны по арене — подальше от себя и от камней. */
 function bloom(e: Enemy, b: BossState, w: EnemyWorld): void {
-  const room = C.ROSE_MAX_BUDS - w.countKind('bud');
-  const n = Math.min(room, C.ROSE_BUDS[b.phase2 ? 1 : 0]);
+  const room = TUNING.bosses.sundew.maxBuds - w.countKind('bud');
+  const n = Math.min(room, TUNING.bosses.sundew.buds[b.phase2 ? 1 : 0]);
   for (let i = 0; i < n; i++) {
     for (let attempt = 0; attempt < 12; attempt++) {
       const x = Phaser.Math.Between(w.minX + 80, w.maxX - 80);
@@ -288,12 +296,12 @@ export function thinkBud(e: Enemy, w: EnemyWorld, dt: number): void {
   if (e.timer <= 0) {
     e.timer = 1;
     e.squash = 0.18;
-    w.healBoss(C.ROSE_BUD_HEAL, e);
+    w.healBoss(TUNING.bosses.sundew.budHeal, e);
   }
   if (!w.bossEnraged()) return;
-  e.aim = Math.min(e.aim, C.ROSE_BUD_SHOT_INTERVAL) - dt;
+  e.aim = Math.min(e.aim, TUNING.bosses.sundew.budShotInterval) - dt;
   if (e.aim <= 0 && distTo(e, w) < 520) {
-    e.aim = C.ROSE_BUD_SHOT_INTERVAL;
+    e.aim = TUNING.bosses.sundew.budShotInterval;
     w.fireShot(e.x, e.y - 20, angleTo(e, w), 180, false);
   }
 }
@@ -309,15 +317,15 @@ function runBurrow(e: Enemy, b: BossState, w: EnemyWorld): void {
   if (phase === 0) {
     e.state = 'under';
     e.squash = 0.4;
-    b.stepTimer = C.SCORP_BURROW_TIME[b.phase2 ? 1 : 0];
+    b.stepTimer = TUNING.bosses.scorpion.burrowTime[b.phase2 ? 1 : 0];
     return;
   }
   if (phase === 1) {
     e.state = 'rising';
     e.vx = 0;
     e.vy = 0;
-    w.spawnBlast(e.x, e.y, C.SCORP_EMERGE_RADIUS, C.SCORP_EMERGE_DELAY);
-    b.stepTimer = C.SCORP_EMERGE_DELAY;
+    w.spawnBlast(e.x, e.y, TUNING.bosses.scorpion.emergeRadius, TUNING.bosses.scorpion.emergeDelay);
+    b.stepTimer = TUNING.bosses.scorpion.emergeDelay;
     return;
   }
   e.state = 'idle';
@@ -327,13 +335,13 @@ function runBurrow(e: Enemy, b: BossState, w: EnemyWorld): void {
     b.stepTimer = 0.35;
     return;
   }
-  stunBoss(e, w, C.SCORP_STUCK_STUN, 'stuck');
+  stunBoss(e, w, TUNING.bosses.scorpion.stuckStun, 'stuck');
 }
 
 /** Яйца разлетаются вокруг скорпиона. */
 function layEggs(e: Enemy, b: BossState, w: EnemyWorld): void {
-  const room = C.SCORP_MAX_EGGS - w.countKind('egg');
-  const n = Math.min(room, C.SCORP_EGGS[b.phase2 ? 1 : 0]);
+  const room = TUNING.bosses.scorpion.maxEggs - w.countKind('egg');
+  const n = Math.min(room, TUNING.bosses.scorpion.eggs[b.phase2 ? 1 : 0]);
   for (let i = 0; i < n; i++) {
     for (let attempt = 0; attempt < 10; attempt++) {
       const a = Math.random() * Math.PI * 2;
@@ -353,7 +361,7 @@ export function thinkEgg(e: Enemy, w: EnemyWorld): void {
   e.vy = 0;
   if (e.state === 'idle') {
     e.state = 'egg';
-    e.timer = C.SCORP_EGG_HATCH;
+    e.timer = TUNING.bosses.scorpion.eggHatch;
   }
   if (e.timer < 1.2) {
     e.state = 'windup';
