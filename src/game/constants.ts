@@ -326,6 +326,28 @@ export const RAVINE_SLOW = 0.6;
 /** Мост через ущелье: ширина и через сколько секунд после первого шага он рушится. */
 export const BRIDGE_WIDTH = 70;
 export const BRIDGE_COLLAPSE = 1;
+/** Развилка: длина хребта, который делит путь на две тропы, и его ширина. */
+export const FORK_LENGTH = [600, 800];
+export const RIDGE_WIDTH = 70;
+/** Участок с ловушками: длина. */
+export const TRAP_RUN_LENGTH = [420, 560];
+/** Шипы: цикл (секунды): спрятаны → предупреждение → торчат. Урон — доля макс. HP героя / врага. */
+export const SPIKE_DOWN = 1.2;
+export const SPIKE_WARN = 0.5;
+export const SPIKE_UP = 0.9;
+export const SPIKE_HIT = 0.1;
+export const SPIKE_ENEMY_HIT = 0.35;
+/** Камнепад: пока герой в зоне, раз в столько секунд на него падает камень (круг-предупреждение). */
+export const ROCKFALL_INTERVAL = 0.9;
+export const ROCKFALL_RADIUS = 52;
+export const ROCKFALL_DELAY = 1;
+/** Гейзер: период извержения, радиус и время предупреждения. */
+export const GEYSER_PERIOD = 3.2;
+export const GEYSER_RADIUS = 60;
+export const GEYSER_WARN = 0.9;
+/** Тайник: опыт (доля опыта до усиления) и лечение (доля макс. HP). */
+export const CACHE_XP = 0.4;
+export const CACHE_HEAL = 0.15;
 /** Выносливость кончилась на стене — герой срывается вниз и теряет эту долю здоровья. */
 export const CLIMB_FALL_HIT = 0.06;
 

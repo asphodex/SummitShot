@@ -57,6 +57,14 @@ export interface RavineSpot extends RectSpot {
   bridgeX: number;
 }
 
+export type TrapKind = 'spikes' | 'rockfall' | 'geyser';
+
+/** Ловушка: шипы и камнепад занимают прямоугольник, гейзер — точка (w = h = 0). phase — сдвиг цикла. */
+export interface TrapSpot extends RectSpot {
+  kind: TrapKind;
+  phase: number;
+}
+
 /** Полоса по высоте, занятая участком местности, — обычные камни и озёра туда не ставятся. */
 export interface Band {
   top: number;
@@ -87,6 +95,9 @@ export interface Layout {
   /** Пологие подъёмы — только картинка, проход в обход уступа. */
   ramps: RectSpot[];
   ravines: RavineSpot[];
+  traps: TrapSpot[];
+  /** Тайники (сундуки) с опытом и лечением — обычно в стороне от прямого пути. */
+  caches: { x: number; y: number }[];
   bands: Band[];
 }
 
@@ -123,6 +134,8 @@ export function generateLayout(plan: LevelPlan): Layout {
     climbs: [],
     ramps: [],
     ravines: [],
+    traps: [],
+    caches: [],
     bands: [],
   };
 

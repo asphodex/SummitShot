@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import * as C from './constants';
-import type { Layout, RavineSpot, RectSpot } from './level';
+import type { Layout, RavineSpot, RectSpot, TrapSpot } from './level';
 import type { Biome } from './season';
 import { toColor } from './textures';
 
@@ -11,6 +11,17 @@ interface Bridge {
   gone: boolean;
   g: Phaser.GameObjects.Graphics;
 }
+
+/** Ловушка на сцене: картинка и таймер (камнепад — пауза между камнями, гейзер — до извержения). */
+interface Trap {
+  spot: TrapSpot;
+  g: Phaser.GameObjects.Graphics;
+  /** Шипы: 0 — спрятаны, 1 — предупреждение, 2 — торчат. */
+  state: number;
+  timer: number;
+}
+
+const SPIKE_CYCLE = C.SPIKE_DOWN + C.SPIKE_WARN + C.SPIKE_UP;
 
 /** Что случилось с мостом за кадр. */
 export type TerrainEvent = { kind: 'crack' | 'collapse'; x: number; y: number; onIt: boolean } | null;
@@ -27,6 +38,8 @@ export class Terrain {
   readonly climbs: RectSpot[];
   private readonly ravines: RavineSpot[];
   private readonly bridges: Bridge[];
+  private readonly traps: Trap[];
+  private time = 0;
 
   constructor(private scene: Phaser.Scene, layout: Layout, private biome: Biome) {
     this.walls = layout.walls;
@@ -34,6 +47,14 @@ export class Terrain {
     this.ravines = layout.ravines;
     for (const r of layout.ravines) drawRavine(scene, r, biome);
     this.bridges = layout.ravines.map((ravine) => ({ ravine, crack: null, gone: false, g: drawBridge(scene, ravine, biome) }));
+    this.traps = layout.traps.map((spot) => ({
+      spot, g: scene.add.graphics().setDepth(C.DEPTH.decal + 0.7), state: -1,
+      timer: spot.kind === 'geyser' ? spot.phase : C.ROCKFALL_INTERVAL,
+    }));
+    for (const t of this.traps) {
+      if (t.spot.kind === 'geyser') drawVent(t.g, t.spot, biome);
+      if (t.spot.kind === 'rockfall') drawRockfallZone(t.g, t.spot, biome);
+    }
     for (const r of layout.ramps) drawRamp(scene, r, biome);
     for (const r of layout.climbs) drawClimb(scene, r, biome);
     for (const r of layout.walls) drawWall(scene, r, biome);
@@ -110,6 +131,48 @@ export class Terrain {
     return event;
   }
 
+  /**
+   * Ловушки: шипы ходят по циклу, камнепад сыплет камни на героя в зоне,
+   * гейзеры извергаются по расписанию (только на экране). blast — круг-предупреждение с ударом.
+   */
+  updateTraps(dt: number, px: number, py: number, camTop: number, camBottom: number,
+    blast: (x: number, y: number, r: number, delay: number) => void): void {
+    this.time += dt;
+    for (const t of this.traps) {
+      const s = t.spot;
+      if (s.kind === 'spikes') {
+        const state = this.spikeState(s);
+        if (state !== t.state) {
+          t.state = state;
+          drawSpikes(t.g, s, state, this.biome);
+        }
+        t.g.setX(state === 1 ? Math.sin(this.time * 60) * 1.5 : 0);
+      } else if (s.kind === 'rockfall') {
+        if (px < s.x || px > s.x + s.w || py < s.y || py > s.y + s.h) continue;
+        t.timer -= dt;
+        if (t.timer > 0) continue;
+        t.timer = C.ROCKFALL_INTERVAL;
+        blast(px + Phaser.Math.Between(-90, 90), py - Phaser.Math.Between(0, 110), C.ROCKFALL_RADIUS, C.ROCKFALL_DELAY);
+      } else {
+        t.timer -= dt;
+        if (t.timer > 0) continue;
+        t.timer += C.GEYSER_PERIOD;
+        if (s.y > camTop - 60 && s.y < camBottom + 60) blast(s.x, s.y, C.GEYSER_RADIUS, C.GEYSER_WARN);
+      }
+    }
+  }
+
+  private spikeState(s: TrapSpot): number {
+    const t = (this.time + s.phase) % SPIKE_CYCLE;
+    return t < C.SPIKE_DOWN ? 0 : t < C.SPIKE_DOWN + C.SPIKE_WARN ? 1 : 2;
+  }
+
+  /** Под точкой торчат шипы. */
+  spikeUpAt(x: number, y: number): boolean {
+    return this.traps.some((t) => t.spot.kind === 'spikes' && t.state === 2
+      && x > t.spot.x && x < t.spot.x + t.spot.w && y > t.spot.y && y < t.spot.y + t.spot.h);
+  }
+
   /** Точка внутри скалы — туда нельзя ставить врагов и награды. */
   blocked(x: number, y: number, margin: number): boolean {
     return this.walls.some((w) => x > w.x - margin && x < w.x + w.w + margin && y > w.y - margin && y < w.y + w.h + margin);
@@ -182,6 +245,47 @@ function drawBridge(scene: Phaser.Scene, r: RavineSpot, b: Biome): Phaser.GameOb
   }
   g.lineStyle(3, 0x5a3a20, 1).lineBetween(x + 3, r.y, x + 3, r.y + r.h).lineBetween(x + C.BRIDGE_WIDTH - 3, r.y, x + C.BRIDGE_WIDTH - 3, r.y + r.h);
   return g;
+}
+
+/** Плита с шипами: спрятаны — только отверстия, предупреждение — кончики, торчат — частокол. */
+function drawSpikes(g: Phaser.GameObjects.Graphics, s: TrapSpot, state: number, b: Biome): void {
+  g.clear();
+  g.fillStyle(toColor(b.rockDark), 0.9).fillRoundedRect(s.x, s.y, s.w, s.h, 6);
+  g.lineStyle(2, toColor(b.rockLight), 0.5).strokeRoundedRect(s.x, s.y, s.w, s.h, 6);
+  const tip = state === 0 ? 0 : state === 1 ? 6 : 22;
+  for (let y = s.y + 14; y < s.y + s.h - 4; y += 16) {
+    for (let x = s.x + 10; x < s.x + s.w - 6; x += 16) {
+      if (tip === 0) {
+        g.fillStyle(0x000000, 0.5).fillCircle(x, y, 2.5);
+        continue;
+      }
+      g.fillStyle(0xd8dce4, 1).fillTriangle(x - 4, y + 2, x, y + 2 - tip, x + 4, y + 2);
+      g.fillStyle(0x8a909c, 1).fillTriangle(x, y + 2, x, y + 2 - tip, x + 4, y + 2);
+    }
+  }
+  if (state === 1) g.lineStyle(3, 0xff5a4a, 0.8).strokeRoundedRect(s.x, s.y, s.w, s.h, 6);
+}
+
+/** Жерло гейзера: тёмное кольцо с жидкостью биома. */
+function drawVent(g: Phaser.GameObjects.Graphics, s: TrapSpot, b: Biome): void {
+  g.fillStyle(toColor(b.rockDark), 1).fillEllipse(s.x, s.y, 54, 30);
+  g.fillStyle(toColor(b.pool), 1).fillEllipse(s.x, s.y, 36, 18);
+  g.fillStyle(toColor(b.poolLight), 0.8).fillEllipse(s.x - 6, s.y - 3, 12, 5);
+}
+
+/** Зона камнепада: осыпь мелких камней и трещины — видно, что здесь сверху что-то падает. */
+function drawRockfallZone(g: Phaser.GameObjects.Graphics, s: TrapSpot, b: Biome): void {
+  g.fillStyle(toColor(b.rockDark), 0.55);
+  for (let i = 0; i < Math.round((s.w * s.h) / 5000); i++) {
+    const x = s.x + ((i * 97) % Math.max(1, Math.floor(s.w)));
+    const y = s.y + ((i * 61) % Math.max(1, Math.floor(s.h)));
+    g.fillCircle(x, y, 3 + (i % 3));
+  }
+  g.lineStyle(2, toColor(b.rockDark), 0.35);
+  for (let i = 0; i < Math.round(s.h / 120); i++) {
+    const y = s.y + 60 + i * 120;
+    g.lineBetween(s.x + 40 + i * 60, y, s.x + 90 + i * 60, y + 18);
+  }
 }
 
 /** Пологий подъём: светлая земля с поперечными полосами-ступенями. */

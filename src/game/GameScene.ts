@@ -212,6 +212,10 @@ export class GameScene extends Phaser.Scene {
   private heli: { body: Img; rotor: Img; shadow: Img; ladder: Phaser.GameObjects.Graphics; chop: number } | null = null;
   /** Эффекты босса поверх спрайта (панцирь краба и т.п.). */
   private bossFx: Phaser.GameObjects.Graphics | null = null;
+  /** Тайники уровня. */
+  private caches: { x: number; y: number; sprite: Img; open: boolean }[] = [];
+  /** Когда каждый враг в последний раз наступил на шипы. */
+  private spikeHitAt = new Map<Enemy, number>();
   /** Скалы, стены для карабканья и прочая местность вылазки. */
   private terrain!: Terrain;
   /** Лава на арене финального босса во второй фазе. */
@@ -303,6 +307,8 @@ export class GameScene extends Phaser.Scene {
     this.climbing = false;
     this.ladderLength = 0;
     this.chase = null;
+    this.caches = [];
+    this.spikeHitAt.clear();
     this.bossFx = null;
     this.brokenPillars = [];
     this.lava = null;
@@ -346,6 +352,12 @@ export class GameScene extends Phaser.Scene {
 
     this.buildCliffs();
     this.terrain = new Terrain(this, this.layout, b);
+    for (const c of this.layout.caches) {
+      this.add.image(c.x + 3, c.y + 2, 'shadow').setScale(0.7, 0.5).setDepth(C.DEPTH.shadow);
+      const sprite = this.add.image(c.x, c.y, 'chest').setOrigin(0.5, 0.88).setDepth(C.DEPTH.world + c.y);
+      this.tweens.add({ targets: sprite, scaleY: 1.06, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+      this.caches.push({ x: c.x, y: c.y, sprite, open: false });
+    }
 
     for (const o of this.layout.obstacles) {
       if (o.kind === 'ice') {
@@ -1098,9 +1110,16 @@ export class GameScene extends Phaser.Scene {
     this.collidePlayer();
   }
 
-  /** Мосты через ущелья трещат и рушатся. */
+  /** Мосты через ущелья трещат и рушатся; ловушки; тайники. */
   private updateTerrain(dt: number): void {
     const p = this.player;
+    const cam = this.cameras.main;
+    this.terrain.updateTraps(dt, p.x, p.y, cam.scrollY, cam.scrollY + this.worldViewH(), (x, y, r, d) => this.spawnBlast(x, y, r, d));
+    if (this.terrain.spikeUpAt(p.x, p.y)) this.hurtPlayer(Math.round(this.run.maxHp * C.SPIKE_HIT));
+    this.spikeEnemies();
+    for (const c of this.caches) {
+      if (!c.open && Math.hypot(c.x - p.x, c.y - p.y) < 34) this.openCache(c);
+    }
     const event = this.terrain.update(dt, p.x, p.y);
     if (!event) return;
     if (event.kind === 'crack') {
@@ -1112,6 +1131,32 @@ export class GameScene extends Phaser.Scene {
     this.chunks.particleTint = toColor(this.plan.biome.trunk);
     this.chunks.explode(18, event.x, event.y);
     if (event.onIt) this.popText(p.x, p.y - 50, 'Мост рухнул!', '#ffb0a0', 20);
+  }
+
+  /** Шипы ранят и врагов — их можно заманить. */
+  private spikeEnemies(): void {
+    for (const e of this.enemies) {
+      if (e.dead || !e.awake || e.flying || e.kind === 'boss' || isHidden(e)) continue;
+      if (!this.terrain.spikeUpAt(e.x, e.y)) continue;
+      if (this.levelTime - (this.spikeHitAt.get(e) ?? -99) < 1) continue;
+      this.spikeHitAt.set(e, this.levelTime);
+      this.hitEnemy(e, e.maxHp * C.SPIKE_ENEMY_HIT * this.strengthOf(e), 0, -1);
+    }
+  }
+
+  /** Тайник: опыт и немного здоровья. */
+  private openCache(c: { x: number; y: number; sprite: Img; open: boolean }): void {
+    c.open = true;
+    this.tweens.killTweensOf(c.sprite);
+    c.sprite.setTexture('chestOpen').setScale(1);
+    sfx.levelUp();
+    this.sparks.particleTint = 0xffd23f;
+    this.sparks.explode(18, c.x, c.y - 24);
+    const xp = this.run.xpNeeded * C.CACHE_XP;
+    for (let i = 0; i < 10; i++) this.spawnOrb(c.x, c.y - 20, xp / 10);
+    const heal = Math.round(Math.min(this.run.maxHp - this.run.hp, this.run.maxHp * C.CACHE_HEAL));
+    this.run.hp += heal;
+    this.popText(c.x, c.y - 60, heal > 0 ? `Тайник! +${heal}` : 'Тайник!', '#ffd23f', 22);
   }
 
   /** На стене: медленно, без переката и приседа; выносливость тает, на нуле — срыв вниз. */

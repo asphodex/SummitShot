@@ -312,6 +312,28 @@ export function createCommonTextures(scene: Phaser.Scene): void {
     make(scene, kind, 64, 64, (ctx) => drawEnemy(ctx, kind, ENEMY_COLORS[kind]));
   }
 
+  // Тайник: сундук закрытый и открытый.
+  for (const open of [false, true]) {
+    make(scene, open ? 'chestOpen' : 'chest', 56, 52, (ctx) => {
+      ellipse(ctx, 28, 46, 24, 6, 'rgba(30,20,20,0.35)');
+      roundRect(ctx, 6, 22, 44, 24, 4, '#7a4a24');
+      roundRect(ctx, 6, 22, 44, 6, 3, '#9a6234');
+      roundRect(ctx, 6, 40, 44, 4, 2, '#5a3218');
+      if (open) {
+        roundRect(ctx, 8, 24, 40, 6, 2, '#ffd23f');
+        ellipse(ctx, 28, 24, 14, 5, '#fff2a0');
+        roundRect(ctx, 6, 4, 44, 12, 4, '#9a6234');
+        roundRect(ctx, 6, 13, 44, 4, 2, '#5a3218');
+      } else {
+        roundRect(ctx, 6, 12, 44, 14, 6, '#9a6234');
+        roundRect(ctx, 6, 12, 44, 5, 4, '#b8783e');
+        roundRect(ctx, 24, 20, 8, 10, 2, '#ffd23f');
+      }
+      roundRect(ctx, 9, open ? 4 : 12, 4, open ? 40 : 32, 2, '#d8b060');
+      roundRect(ctx, 43, open ? 4 : 12, 4, open ? 40 : 32, 2, '#d8b060');
+    });
+  }
+
   // Ледяная колонна на арене Снежного яка.
   make(scene, 'icePillar', 64, 110, (ctx) => {
     ellipse(ctx, 32, 98, 26, 9, 'rgba(60,80,120,0.35)');
