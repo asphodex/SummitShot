@@ -49,7 +49,12 @@ type Mode = 'play' | 'choice' | 'exit' | 'dead' | 'pause' | 'ending';
 type KeyName = 'up' | 'down' | 'left' | 'right' | 'up2' | 'down2' | 'left2' | 'right2' | 'fire' | 'roll' | 'crouch' | 'crouch2';
 type Img = Phaser.GameObjects.Image;
 
-interface Obstacle { x: number; y: number; r: number }
+interface Obstacle {
+  x: number; y: number; r: number;
+  /** Ледяная колонна: её можно разбить (картинка и тень — в parts). */
+  ice?: boolean;
+  parts?: Img[];
+}
 interface Beam { x1: number; x2: number; y: number }
 interface Pool { x: number; y: number; rx: number; ry: number }
 
@@ -274,6 +279,7 @@ export class GameScene extends Phaser.Scene {
     this.ladderLength = 0;
     this.chase = null;
     this.bossFx = null;
+    this.brokenPillars = [];
   }
 
   /**
@@ -315,6 +321,10 @@ export class GameScene extends Phaser.Scene {
     this.buildCliffs();
 
     for (const o of this.layout.obstacles) {
+      if (o.kind === 'ice') {
+        this.addIcePillar(o.x, o.y, o.r);
+        continue;
+      }
       const key = o.kind === 'tree' ? biomeKey(b, 'tree') : biomeKey(b, `rock${o.variant}`);
       const img = this.keepDecor(this.add.image(o.x, o.y, key).setScale(o.scale).setDepth(C.DEPTH.world + o.y), o.y);
       img.setOrigin(0.5, o.kind === 'tree' ? 0.94 : 0.6);
@@ -593,6 +603,46 @@ export class GameScene extends Phaser.Scene {
     if (this.isFinalLevel()) this.buildVolcanoCrater(arena);
   }
 
+  /** Ледяная колонна (арена Снежного яка). grow — вырастает из земли. */
+  private addIcePillar(x: number, y: number, r: number, grow = false): void {
+    const img = this.add.image(x, y, 'icePillar').setOrigin(0.5, 0.88).setDepth(C.DEPTH.world + y);
+    const shadow = this.add.image(x + 4, y + 3, 'shadow').setScale((r * 2.6) / 64).setDepth(C.DEPTH.shadow);
+    this.obstacles.push({ x, y, r, ice: true, parts: [img, shadow] });
+    if (grow) {
+      img.setScale(1, 0);
+      this.tweens.add({ targets: img, scaleY: 1, duration: 450, ease: 'Back.Out' });
+      this.puff(x, y, 0xe8f6ff, 10);
+    }
+  }
+
+  /** Разбитые колонны запоминаем, чтобы як мог вырастить их снова. */
+  private brokenPillars: { x: number; y: number; r: number }[] = [];
+
+  private breakPillar(x: number, y: number, r: number): boolean {
+    const i = this.obstacles.findIndex((o) => o.ice && Math.hypot(o.x - x, o.y - y) < o.r + r);
+    if (i < 0) return false;
+    const [o] = this.obstacles.splice(i, 1);
+    for (const part of o.parts ?? []) part.destroy();
+    this.brokenPillars.push({ x: o.x, y: o.y, r: o.r });
+    sfx.boom();
+    sfx.frost();
+    this.chunks.particleTint = 0xd8f0ff;
+    this.chunks.explode(26, o.x, o.y - 40);
+    this.sparks.particleTint = 0xffffff;
+    this.sparks.explode(12, o.x, o.y - 50);
+    return true;
+  }
+
+  private regrowPillars(): void {
+    const p = this.player;
+    // Колонну прямо в герое не выращиваем — она остаётся в списке разбитых.
+    this.brokenPillars = this.brokenPillars.filter((s) => {
+      if (Math.hypot(p.x - s.x, p.y - s.y) < s.r + 30) return true;
+      this.addIcePillar(s.x, s.y, s.r, true);
+      return false;
+    });
+  }
+
   private isFinalLevel(): boolean {
     return this.plan.level === C.LEVELS_PER_SEASON;
   }
@@ -787,6 +837,8 @@ export class GameScene extends Phaser.Scene {
       healAround: (healer, radius, fraction) => this.healAround(healer, radius, fraction),
       bossStunned: (e, reason) => this.onBossStunned(e, reason),
       rockNear: (x, y, r) => this.obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < o.r + r),
+      breakPillar: (x, y, r) => this.breakPillar(x, y, r),
+      regrowPillars: () => this.regrowPillars(),
       healBoss: (fraction, from) => this.healBoss(fraction, from),
       bossEnraged: () => !!this.boss?.boss?.phase2,
       countKind: (kind) => this.enemies.filter((e) => !e.dead && e.kind === kind).length,
@@ -1801,7 +1853,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private onBossStunned(e: Enemy, reason: StunReason): void {
-    const text = { flip: 'Перевернулся!', wall: 'Оглушён!', rest: 'Выдохся!', buds: 'Бутоны сбиты!' }[reason];
+    const text = { flip: 'Перевернулся!', wall: 'Оглушён!', rest: 'Выдохся!', buds: 'Бутоны сбиты!', pillar: 'Лёд вдребезги!' }[reason];
     this.popText(e.x, e.y - e.radius * 1.9, text, '#ffe066', 26);
     sfx.stun();
     this.sparks.particleTint = 0xffe066;

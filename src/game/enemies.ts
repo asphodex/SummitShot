@@ -155,10 +155,14 @@ export interface EnemyWorld {
   /** Босс во второй фазе — его помощники тоже злее. */
   bossEnraged(): boolean;
   countKind(kind: EnemyKind): number;
+  /** Разбить ледяную колонну рядом с точкой (таран яка). true — колонна была. */
+  breakPillar(x: number, y: number, r: number): boolean;
+  /** Вырастить разбитые ледяные колонны заново. */
+  regrowPillars(): void;
 }
 
 /** Почему босс оглушён: выдохся после серии атак или врезался в стену тараном. */
-export type StunReason = 'rest' | 'wall' | 'flip' | 'buds';
+export type StunReason = 'rest' | 'wall' | 'flip' | 'buds' | 'pillar';
 
 export function angleTo(e: Enemy, w: EnemyWorld): number {
   return Math.atan2(w.playerY - e.y, w.playerX - e.x);

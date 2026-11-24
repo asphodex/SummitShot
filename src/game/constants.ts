@@ -168,6 +168,8 @@ export const ROSE_BUD_HEAL = 0.006;
 export const ROSE_BUD_SHOT_INTERVAL = 2.4;
 /** Все бутоны сбиты — росянка оглушена. */
 export const ROSE_BUDS_STUN = 3;
+/** Снежный як: разбив тараном ледяную колонну, оглушён на столько секунд. */
+export const YAK_PILLAR_STUN = 3;
 export const ENEMY_SHOT_RADIUS = 9;
 export const HIGH_SHOT_HEIGHT = 26;
 

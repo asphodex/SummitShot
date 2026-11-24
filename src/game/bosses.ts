@@ -54,6 +54,8 @@ export function thinkBoss(e: Enemy, w: EnemyWorld, dt: number): void {
     e.flash = 0.4;
     w.roar();
     w.shake(0.02, 500);
+    // Рёв яка поднимает лёд: разбитые колонны вырастают снова.
+    if (b.id === 'alpine') w.regrowPillars();
   }
 
   if (b.stun > 0) {
@@ -86,6 +88,10 @@ export function thinkBoss(e: Enemy, w: EnemyWorld, dt: number): void {
   // Таран в стену арены: босс сам себя оглушает. Краб, врезавшись в камень, переворачивается.
   if (b.pattern === 'charge' && e.state === 'charge' && e.bumped) {
     w.shake(0.015, 220);
+    if (b.id === 'alpine' && w.breakPillar(e.x, e.y, e.radius + 14)) {
+      stunBoss(e, w, C.YAK_PILLAR_STUN, 'pillar');
+      return;
+    }
     const flip = b.id === 'shore' && w.rockNear(e.x, e.y, e.radius + 12);
     stunBoss(e, w, flip ? C.CRAB_FLIP_STUN : C.BOSS_WALL_STUN, flip ? 'flip' : 'wall');
     return;

@@ -15,7 +15,8 @@ import type { EnemyKind, LayoutStyle, LevelPlan } from './season';
 /** Раскладка уровня — только данные, без графики. */
 
 export interface ObstacleSpot {
-  kind: 'rock' | 'tree';
+  /** ice — ледяная колонна на арене Снежного яка: укрывает от снарядов, таран её разбивает. */
+  kind: 'rock' | 'tree' | 'ice';
   x: number;
   y: number;
   r: number;
@@ -98,7 +99,7 @@ export function generateLayout(plan: LevelPlan): Layout {
   const bottom = plan.length - SAFE_START;
   const style = plan.layoutStyle;
 
-  if (plan.isBoss) addArena(layout);
+  if (plan.isBoss) addArena(layout, plan.biome.id.replace(/^dusk-/, '') === 'alpine');
 
   addPools(layout, rng, top, bottom, STYLE_POOLS[style]);
   addBeams(layout, rng, top, bottom, plan.level, STYLE_BEAMS[style]);
@@ -125,11 +126,15 @@ function tutorialLayout(layout: Layout, rng: Rng, length: number): Layout {
   return layout;
 }
 
-function addArena(layout: Layout): void {
+function addArena(layout: Layout, icy: boolean): void {
   layout.arena = { top: 0, bottom: BOSS_ARENA_HEIGHT, gateY: EXIT_Y + 52, bossX: GAME_WIDTH / 2, bossY: 300 };
-  // Колонны-укрытия на арене, симметрично.
-  for (const [x, y] of [[250, 420], [GAME_WIDTH - 250, 420], [190, 560], [GAME_WIDTH - 190, 560]]) {
-    layout.obstacles.push({ kind: 'rock', x, y, r: 24, scale: 0.9, variant: 2 });
+  // Колонны-укрытия на арене, симметрично. У Снежного яка — ледяные, и их больше.
+  const spots = [[250, 420], [GAME_WIDTH - 250, 420], [190, 560], [GAME_WIDTH - 190, 560]];
+  if (icy) spots.push([380, 530], [GAME_WIDTH - 380, 530]);
+  for (const [x, y] of spots) {
+    layout.obstacles.push(icy
+      ? { kind: 'ice', x, y, r: 26, scale: 1, variant: 0 }
+      : { kind: 'rock', x, y, r: 24, scale: 0.9, variant: 2 });
   }
 }
 

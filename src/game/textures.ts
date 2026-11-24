@@ -312,6 +312,15 @@ export function createCommonTextures(scene: Phaser.Scene): void {
     make(scene, kind, 64, 64, (ctx) => drawEnemy(ctx, kind, ENEMY_COLORS[kind]));
   }
 
+  // Ледяная колонна на арене Снежного яка.
+  make(scene, 'icePillar', 64, 110, (ctx) => {
+    ellipse(ctx, 32, 98, 26, 9, 'rgba(60,80,120,0.35)');
+    poly(ctx, [[14, 96], [10, 40], [24, 8], [40, 4], [54, 36], [50, 96]], '#7fb8e8');
+    poly(ctx, [[24, 8], [40, 4], [54, 36], [50, 96], [34, 98]], '#a8d8ff');
+    poly(ctx, [[22, 22], [30, 12], [32, 70], [24, 86]], '#e8f6ff');
+    poly(ctx, [[40, 4], [54, 36], [44, 30]], '#ffffff');
+  });
+
   make(scene, 'heli', 210, 120, drawHeli);
   make(scene, 'rotor', 240, 240, (ctx) => {
     // Размытый диск вращения + светлые лопасти — видно и на тёмной лаве.
