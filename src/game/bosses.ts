@@ -60,6 +60,7 @@ export function thinkBoss(e: Enemy, w: EnemyWorld, dt: number): void {
     w.shake(0.02, 500);
     // Рёв яка поднимает лёд: разбитые колонны вырастают снова.
     if (b.id === 'alpine') w.regrowPillars();
+    if (b.id === 'caldera') w.startLavaFlood();
   }
 
   if (b.stun > 0) {

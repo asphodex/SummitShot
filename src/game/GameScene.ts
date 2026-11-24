@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import * as C from './constants';
 import { Chase } from './chase';
+import { LavaFlood } from './lavaflood';
 import { showChoice } from './choice';
 import { bossDamageMul, bossDeflects, isBossStunned, stunBoss } from './bosses';
 import {
@@ -193,6 +194,8 @@ export class GameScene extends Phaser.Scene {
   private heli: { body: Img; rotor: Img; shadow: Img; ladder: Phaser.GameObjects.Graphics; chop: number } | null = null;
   /** Эффекты босса поверх спрайта (панцирь краба и т.п.). */
   private bossFx: Phaser.GameObjects.Graphics | null = null;
+  /** Лава на арене финального босса во второй фазе. */
+  private lava: LavaFlood | null = null;
   /** Стихия уровня-погони (null — обычный уровень). */
   private chase: Chase | null = null;
 
@@ -280,6 +283,7 @@ export class GameScene extends Phaser.Scene {
     this.chase = null;
     this.bossFx = null;
     this.brokenPillars = [];
+    this.lava = null;
   }
 
   /**
@@ -840,6 +844,7 @@ export class GameScene extends Phaser.Scene {
       breakPillar: (x, y, r) => this.breakPillar(x, y, r),
       regrowPillars: () => this.regrowPillars(),
       hatchEgg: (e, kind, count) => this.hatchEgg(e, kind, count),
+      startLavaFlood: () => this.startLavaFlood(),
       healBoss: (fraction, from) => this.healBoss(fraction, from),
       bossEnraged: () => !!this.boss?.boss?.phase2,
       countKind: (kind) => this.enemies.filter((e) => !e.dead && e.kind === kind).length,
@@ -855,6 +860,29 @@ export class GameScene extends Phaser.Scene {
     this.popText(boss.x + Phaser.Math.Between(-30, 30), boss.y - boss.radius * 1.6, `+${heal}`, '#7fff9f', 16);
     this.sparks.particleTint = 0x7fff9f;
     this.sparks.emitParticleAt(from.x, from.y - 30, 3);
+  }
+
+  private startLavaFlood(): void {
+    const arena = this.arena;
+    if (!arena || this.lava) return;
+    this.lava = new LavaFlood(this, {
+      left: this.layout.minX, right: this.layout.maxX, top: arena.gateY + 60, bottom: arena.bottom - 20,
+    }, toColor(this.plan.biome.groundLight), this.player.x, this.player.y);
+    sfx.surge();
+    this.popText(this.player.x, this.player.y - 70, 'На острова!', '#ffd23f', 24);
+  }
+
+  private updateLava(dt: number): void {
+    const lava = this.lava;
+    if (!lava) return;
+    lava.update(dt);
+    lava.draw();
+    const p = this.player;
+    if (!lava.isSafe(p.x, p.y)) this.hurtPlayer(Math.round(this.run.maxHp * C.LAVA_FLOOD_HIT));
+    if (lava.risen && !lava.isSafe(p.x, p.y) && Math.random() < 0.3) {
+      this.chunks.particleTint = 0xff7a2f;
+      this.chunks.emitParticleAt(p.x, p.y, 1);
+    }
   }
 
   /** Яйцо скорпиона лопается — выбегают детёныши. Без опыта: яйцо нужно было разбить раньше. */
@@ -955,6 +983,7 @@ export class GameScene extends Phaser.Scene {
     this.updatePlayer(dt);
     this.updateCamera(dt);
     this.updateChase(dt);
+    this.updateLava(dt);
     this.updateShooting(dt);
     this.updateArrows(dt);
     this.updateArmor(dt);
@@ -2333,6 +2362,8 @@ export class GameScene extends Phaser.Scene {
 
   private onBossDefeated(boss: Enemy): void {
     this.bossFx?.clear();
+    this.lava?.destroy();
+    this.lava = null;
     this.run.stats.bosses += 1;
     this.run.stats.bossTimes.push(Math.round(this.levelTime - this.bossStartTime));
     this.hitstop = C.HITSTOP_BOSS_KILL;

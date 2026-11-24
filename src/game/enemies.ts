@@ -162,6 +162,8 @@ export interface EnemyWorld {
   breakPillar(x: number, y: number, r: number): boolean;
   /** Вырастить разбитые ледяные колонны заново. */
   regrowPillars(): void;
+  /** Лавовый монстр во второй фазе заливает арену лавой. */
+  startLavaFlood(): void;
   /** Яйцо вылупилось: убрать его и выпустить детёнышей. */
   hatchEgg(e: Enemy, kind: EnemyKind, count: number): void;
 }

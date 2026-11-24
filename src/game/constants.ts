@@ -182,6 +182,14 @@ export const SCORP_STUCK_STUN = 1.8;
 export const SCORP_EGGS = [3, 4];
 export const SCORP_MAX_EGGS = 6;
 export const SCORP_EGG_HATCH = 5;
+/** Лавовый монстр, 2-я фаза: арену заливает лава, безопасны только острова. */
+export const LAVA_RISE_TIME = 1.6;
+export const LAVA_ISLANDS = 4;
+/** Раз в столько секунд острова сменяются; старые тонут за LAVA_SINK_TIME. */
+export const LAVA_SHIFT_TIME = 6.5;
+export const LAVA_SINK_TIME = 1.8;
+/** Ожог лавой: доля макс. здоровья за касание (повторяется после паузы неуязвимости). */
+export const LAVA_FLOOD_HIT = 0.08;
 export const ENEMY_SHOT_RADIUS = 9;
 export const HIGH_SHOT_HEIGHT = 26;
 
