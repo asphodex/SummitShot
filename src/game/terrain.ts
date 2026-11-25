@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import * as C from './constants';
 import type { Layout, RavineSpot, RectSpot, TrapSpot } from './level';
 import type { Biome } from './season';
-import { toColor } from './textures';
+import { biomeKey, toColor } from './textures';
 
 /** Мост через ущелье: цел, трещит (секунды до обрушения) или уже рухнул. */
 interface Bridge {
@@ -27,7 +27,13 @@ const SPIKE_CYCLE = C.SPIKE_DOWN + C.SPIKE_WARN + C.SPIKE_UP;
 export type TerrainEvent = { kind: 'crack' | 'collapse'; x: number; y: number; onIt: boolean } | null;
 
 /** Высота видимой "лицевой" стороны скалы (вид сверху под углом — видна южная грань). */
-const FACE = 26;
+const FACE = 34;
+
+/** Псевдослучайное число 0..1 от координат — узор скалы одинаковый при каждом построении. */
+function hash(x: number, y: number): number {
+  const v = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+  return v - Math.floor(v);
+}
 
 /**
  * Местность вылазки на сцене: рисует скалы, стены для карабканья и подъёмы,
@@ -179,45 +185,73 @@ export class Terrain {
   }
 }
 
-/** Скала: верхняя площадка (приподнятая земля), светлая кромка и тёмная лицевая грань снизу. */
+/**
+ * Скала — непроходимая каменная масса: тёмная обводка, каменный верх с валунами
+ * и высокая тёмная грань снизу (её видно из-за наклона камеры).
+ */
 function drawWall(scene: Phaser.Scene, r: RectSpot, b: Biome): void {
-  const g = scene.add.graphics().setDepth(C.DEPTH.world + r.y + r.h);
-  const top = toColor(b.cliffLight);
-  const face = toColor(b.cliff);
+  const depth = C.DEPTH.world + r.y + r.h;
+  const g = scene.add.graphics().setDepth(depth);
+  const top = toColor(b.cliff);
+  const light = toColor(b.cliffLight);
   const dark = toColor(b.cliffDark);
+  g.fillStyle(dark, 1).fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
   g.fillStyle(top, 1).fillRect(r.x, r.y, r.w, r.h - FACE);
-  g.fillStyle(face, 1).fillRect(r.x, r.y + r.h - FACE, r.w, FACE);
-  g.fillStyle(dark, 1).fillRect(r.x, r.y + r.h - 6, r.w, 6);
-  // Неровная кромка сверху и трещины на грани — чтобы скала не выглядела плоским прямоугольником.
-  g.fillStyle(toColor(b.rockLight), 0.6);
-  for (let x = r.x + 6; x < r.x + r.w - 6; x += 22) {
-    g.fillTriangle(x, r.y + 4, x + 11, r.y - 5 - ((x * 7) % 6), x + 22, r.y + 4);
+  // Пятна и трещины на верхушке — камень, а не земля.
+  for (let y = r.y + 10; y < r.y + r.h - FACE - 6; y += 18) {
+    for (let x = r.x + 8; x < r.x + r.w - 8; x += 26) {
+      const k = hash(x, y);
+      if (k < 0.45) continue;
+      g.fillStyle(k > 0.8 ? light : dark, k > 0.8 ? 0.5 : 0.25).fillCircle(x + k * 12, y, 3 + k * 6);
+    }
   }
-  g.lineStyle(2, dark, 0.7);
-  for (let x = r.x + 14; x < r.x + r.w - 8; x += 38) {
-    g.lineBetween(x, r.y + r.h - FACE + 3, x + 6, r.y + r.h - 8);
+  g.lineStyle(3, light, 0.8).lineBetween(r.x, r.y + r.h - FACE, r.x + r.w, r.y + r.h - FACE);
+  // Отвесная грань: тёмная, с вертикальными прожилками.
+  g.fillStyle(dark, 1).fillRect(r.x, r.y + r.h - FACE, r.w, FACE);
+  g.lineStyle(2, 0x000000, 0.25);
+  for (let x = r.x + 10; x < r.x + r.w - 4; x += 16 + hash(x, r.y) * 14) {
+    g.lineBetween(x, r.y + r.h - FACE + 4, x + 3, r.y + r.h - 2);
   }
-  g.fillStyle(dark, 0.18);
-  for (let y = r.y + 16; y < r.y + r.h - FACE - 10; y += 30) {
-    for (let x = r.x + ((y * 13) % 40); x < r.x + r.w - 10; x += 52) g.fillCircle(x, y, 4);
+  // Валуны по верху — сразу видно, что здесь не пройти.
+  for (let x = r.x + 30; x < r.x + r.w - 20; x += 64 + hash(x, r.y) * 40) {
+    const y = r.y + 8 + hash(x, r.h) * Math.max(0, r.h - FACE - 30);
+    scene.add.image(x, y, biomeKey(b, `rock${Math.floor(hash(y, x) * 3)}`))
+      .setScale(0.55 + hash(x, y) * 0.3).setOrigin(0.5, 0.7).setDepth(depth + 0.5);
   }
 }
 
-/** Стена для карабканья: скальная грань с уступчиками-зацепами. */
+/**
+ * Стена для карабканья: отвесная скала с неровными зацепами и свисающей верёвкой с узлами —
+ * знак "здесь можно лезть". Зацепы раскиданы неровно, чтобы не путать со ступенями.
+ */
 function drawClimb(scene: Phaser.Scene, r: RectSpot, b: Biome): void {
   const g = scene.add.graphics().setDepth(C.DEPTH.decal + 0.6);
   const face = toColor(b.cliff);
   const light = toColor(b.cliffLight);
   const dark = toColor(b.cliffDark);
-  g.fillStyle(face, 1).fillRect(r.x, r.y, r.w, r.h);
-  g.fillStyle(dark, 0.35).fillRect(r.x, r.y, 6, r.h).fillRect(r.x + r.w - 6, r.y, 6, r.h);
-  for (let y = r.y + 12; y < r.y + r.h - 6; y += 18) {
-    const shift = ((y - r.y) / 18) % 2 === 0 ? 0 : 14;
-    for (let x = r.x + 14 + shift; x < r.x + r.w - 14; x += 30) {
-      g.fillStyle(light, 1).fillRoundedRect(x - 8, y - 3, 16, 5, 2);
-      g.fillStyle(dark, 0.6).fillRect(x - 7, y + 2, 14, 2);
+  g.fillStyle(dark, 1).fillRect(r.x, r.y, r.w, r.h);
+  g.fillStyle(face, 1).fillRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8);
+  g.lineStyle(2, 0x000000, 0.22);
+  for (let x = r.x + 12; x < r.x + r.w - 6; x += 20 + hash(x, r.y) * 12) g.lineBetween(x, r.y + 6, x - 4, r.y + r.h - 4);
+  for (let y = r.y + 14; y < r.y + r.h - 8; y += 15) {
+    for (let x = r.x + 12; x < r.x + r.w - 10; x += 24) {
+      const k = hash(x, y);
+      if (k < 0.5) continue;
+      const hx = x + (k - 0.5) * 18;
+      g.fillStyle(light, 1).fillEllipse(hx, y, 7 + k * 4, 5);
+      g.fillStyle(0x000000, 0.35).fillEllipse(hx + 1, y + 3, 7 + k * 4, 3);
     }
   }
+  // Верёвка с узлами от колышка на краю — по центру стены.
+  const cx = r.x + r.w / 2;
+  g.fillStyle(0x5a3a20, 1).fillRect(cx - 5, r.y - 6, 10, 10);
+  g.lineStyle(4, 0xc8a066, 1);
+  g.beginPath();
+  g.moveTo(cx, r.y);
+  for (let y = r.y; y <= r.y + r.h; y += 8) g.lineTo(cx + Math.sin((y - r.y) / 14) * 3, y);
+  g.strokePath();
+  g.fillStyle(0x8a6034, 1);
+  for (let y = r.y + 16; y < r.y + r.h - 4; y += 22) g.fillCircle(cx + Math.sin((y - r.y) / 14) * 3, y, 4);
   g.lineStyle(3, light, 0.9).lineBetween(r.x, r.y + 1, r.x + r.w, r.y + 1);
 }
 
@@ -288,10 +322,25 @@ function drawRockfallZone(g: Phaser.GameObjects.Graphics, s: TrapSpot, b: Biome)
   }
 }
 
-/** Пологий подъём: светлая земля с поперечными полосами-ступенями. */
+/**
+ * Пологий подъём в обход уступа: земляная тропа между стенками скалы
+ * и шевроны вверх — "проход здесь". Без поперечных полос, чтобы не путать с лестницей.
+ */
 function drawRamp(scene: Phaser.Scene, r: RectSpot, b: Biome): void {
   const g = scene.add.graphics().setDepth(C.DEPTH.decal + 0.6);
-  g.fillStyle(toColor(b.groundLight), 0.55).fillRect(r.x, r.y, r.w, r.h);
-  g.lineStyle(2, toColor(b.groundDark), 0.45);
-  for (let y = r.y + 10; y < r.y + r.h; y += 16) g.lineBetween(r.x + 6, y, r.x + r.w - 6, y);
+  const dark = toColor(b.groundDark);
+  g.fillStyle(toColor(b.groundLight), 0.45).fillRect(r.x, r.y, r.w, r.h);
+  // Затенение у стенок — тропа будто зажата скалой.
+  for (let i = 0; i < 4; i++) {
+    g.fillStyle(dark, 0.12).fillRect(r.x, r.y, 6 + i * 6, r.h).fillRect(r.x + r.w - 6 - i * 6, r.y, 6 + i * 6, r.h);
+  }
+  const cx = r.x + r.w / 2;
+  g.lineStyle(4, dark, 0.45);
+  for (let y = r.y + 26; y < r.y + r.h - 10; y += 40) {
+    g.beginPath();
+    g.moveTo(cx - 16, y + 10);
+    g.lineTo(cx, y);
+    g.lineTo(cx + 16, y + 10);
+    g.strokePath();
+  }
 }
