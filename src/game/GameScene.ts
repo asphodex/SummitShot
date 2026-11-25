@@ -1555,7 +1555,8 @@ export class GameScene extends Phaser.Scene {
     for (const e of this.enemies) {
       if (e.dead || !e.awake || isHidden(e) || exclude.includes(e)) continue;
       const d = Math.hypot(e.x - x, e.y - y);
-      if (d < bestD) {
+      // За скалой цель не видна — автоприцел её не выбирает.
+      if (d < bestD && !this.terrain.lineBlocked(x, y, e.x, e.y)) {
         bestD = d;
         best = e;
       }
@@ -1629,7 +1630,7 @@ export class GameScene extends Phaser.Scene {
       if (offscreen) a.life = 0;
       if (a.life <= 0) continue;
 
-      if (this.obstacles.some((o) => Math.hypot(o.x - a.x, o.y - a.y) < o.r)) {
+      if (this.obstacles.some((o) => Math.hypot(o.x - a.x, o.y - a.y) < o.r) || this.terrain.blocksShot(a.x, a.y)) {
         a.stuck = 0.6;
         a.shadow.setVisible(false);
         this.sparks.particleTint = 0xfff0c0;
@@ -2452,7 +2453,7 @@ export class GameScene extends Phaser.Scene {
       s.y += s.vy * dt;
       s.life -= dt;
       if (s.y > cam.scrollY + this.worldViewH() + 60 || s.y < cam.scrollY - 200 || s.x < 0 || s.x > C.GAME_WIDTH) s.life = 0;
-      if (!s.high && this.obstacles.some((o) => Math.hypot(o.x - s.x, o.y - s.y) < o.r)) {
+      if (!s.high && (this.obstacles.some((o) => Math.hypot(o.x - s.x, o.y - s.y) < o.r) || this.terrain.blocksShot(s.x, s.y))) {
         s.life = 0;
         this.dust.explode(3, s.x, s.y);
       }

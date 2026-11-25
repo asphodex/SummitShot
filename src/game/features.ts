@@ -112,6 +112,7 @@ function addLedge(layout: Layout, rng: Rng, plan: LevelPlan, y: number, yBottom:
   }
   const climb: RectSpot = { x: climbX, y, w: C.CLIMB_WIDTH, h };
   layout.climbs.push(climb);
+  layout.ledges.push({ x: layout.minX - EDGE_PAD, y, w: width + EDGE_PAD * 2, h });
   fillBand(layout, y, h, [pass, [climb.x, climb.x + climb.w]]);
 }
 

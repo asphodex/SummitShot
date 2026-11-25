@@ -26,8 +26,6 @@ const SPIKE_CYCLE = C.SPIKE_DOWN + C.SPIKE_WARN + C.SPIKE_UP;
 /** Что случилось с мостом за кадр. */
 export type TerrainEvent = { kind: 'crack' | 'collapse'; x: number; y: number; onIt: boolean } | null;
 
-/** Высота видимой "лицевой" стороны скалы (вид сверху под углом — видна южная грань). */
-const FACE = 34;
 
 /** Псевдослучайное число 0..1 от координат — узор скалы одинаковый при каждом построении. */
 function hash(x: number, y: number): number {
@@ -51,6 +49,7 @@ export class Terrain {
     this.walls = layout.walls;
     this.climbs = layout.climbs;
     this.ravines = layout.ravines;
+    for (const r of layout.ledges) drawTier(scene, r);
     for (const r of layout.ravines) drawRavine(scene, r, biome);
     this.bridges = layout.ravines.map((ravine) => ({ ravine, crack: null, gone: false, g: drawBridge(scene, ravine, biome) }));
     this.traps = layout.traps.map((spot) => ({
@@ -92,6 +91,22 @@ export class Terrain {
       else o.y = w.y + w.h + r;
     }
     return hit;
+  }
+
+  /** Скала или отвесная стена в точке — стрелы и низкие снаряды сюда не пролетают. */
+  blocksShot(x: number, y: number): boolean {
+    const inside = (r: RectSpot) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h;
+    return this.walls.some(inside) || this.climbs.some(inside);
+  }
+
+  /** Между двумя точками скала — не видно (для автоприцела). */
+  lineBlocked(x1: number, y1: number, x2: number, y2: number): boolean {
+    const steps = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 18);
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      if (this.blocksShot(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)) return true;
+    }
+    return false;
   }
 
   /** Стена для карабканья под точкой (null — не на стене). */
@@ -190,6 +205,8 @@ export class Terrain {
  * и высокая тёмная грань снизу (её видно из-за наклона камеры).
  */
 function drawWall(scene: Phaser.Scene, r: RectSpot, b: Biome): void {
+  // У высоких уступов грань выше — так виден перепад высоты; у тонких стен ворот — пониже.
+  const FACE = r.h >= 100 ? Math.min(64, r.h * 0.45) : Math.min(34, r.h - 8);
   const depth = C.DEPTH.world + r.y + r.h;
   const g = scene.add.graphics().setDepth(depth);
   const top = toColor(b.cliff);
@@ -253,6 +270,17 @@ function drawClimb(scene: Phaser.Scene, r: RectSpot, b: Biome): void {
   g.fillStyle(0x8a6034, 1);
   for (let y = r.y + 16; y < r.y + r.h - 4; y += 22) g.fillCircle(cx + Math.sin((y - r.y) / 14) * 3, y, 4);
   g.lineStyle(3, light, 0.9).lineBetween(r.x, r.y + 1, r.x + r.w, r.y + 1);
+}
+
+/**
+ * Ярус над уступом: земля выше чуть светлее (ближе к небу), а под скалой на нижний ярус
+ * падает тень — вместе это читается как перепад высоты, а не полоса на земле.
+ */
+function drawTier(scene: Phaser.Scene, r: RectSpot): void {
+  scene.add.rectangle(r.x, 0, r.w, r.y, 0xffffff, 0.05).setOrigin(0).setDepth(C.DEPTH.decal + 0.3);
+  const g = scene.add.graphics().setDepth(C.DEPTH.decal + 0.5);
+  const bottom = r.y + r.h;
+  for (let i = 0; i < 8; i++) g.fillStyle(0x000000, 0.32 * (1 - i / 8)).fillRect(r.x, bottom + i * 7, r.w, 7);
 }
 
 /** Ущелье: тёмное дно с полосами глубины и светлая кромка у нижнего края (отсюда начинается спуск). */

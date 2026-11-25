@@ -94,6 +94,8 @@ export interface Layout {
   climbs: RectSpot[];
   /** Пологие подъёмы — только картинка, проход в обход уступа. */
   ramps: RectSpot[];
+  /** Полосы уступов во всю ширину: выше уступа — следующий ярус (светлее, с тенью от скалы). */
+  ledges: RectSpot[];
   ravines: RavineSpot[];
   traps: TrapSpot[];
   /** Тайники (сундуки) с опытом и лечением — обычно в стороне от прямого пути. */
@@ -133,6 +135,7 @@ export function generateLayout(plan: LevelPlan): Layout {
     walls: [],
     climbs: [],
     ramps: [],
+    ledges: [],
     ravines: [],
     traps: [],
     caches: [],
