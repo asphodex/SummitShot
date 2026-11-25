@@ -22,6 +22,7 @@ import { isTouchDevice, openTouchEditor, TouchControls } from './touch';
 import { Tutorial } from './tutorial';
 import { BEAM_HALF_THICKNESS, generateLayout, type Arena, type Layout } from './level';
 import { getSeason, planLevel, type EnemyKind, type LevelPlan } from './season';
+import { music } from './music';
 import { sfx } from './sfx';
 import {
   DAMAGE_FONT_CHARS,
@@ -978,6 +979,10 @@ export class GameScene extends Phaser.Scene {
 
     kb.on('keydown-ESC', () => this.togglePause());
     kb.on('keydown-F', () => this.toggleFps());
+    kb.on('keydown-M', () => {
+      const muted = music.toggleMute();
+      this.popText(this.player.x, this.player.y - 60, muted ? 'музыка выкл.' : 'музыка вкл.', '#e8dccc', 16);
+    });
     kb.on('keydown-ENTER', () => this.skipTutorial());
     kb.on('keydown-P', () => this.togglePause());
     // Окно потеряло фокус — ставим паузу, чтобы не умереть, пока игрок отошёл.
@@ -1010,6 +1015,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.cullDecor();
+    this.updateMusic();
     this.updateDayCycle();
     this.updateFps();
     this.assignCameras();
@@ -2239,6 +2245,31 @@ export class GameScene extends Phaser.Scene {
     if (e.kind === 'bud' && this.boss && !this.boss.dead && !this.enemies.some((o) => !o.dead && o.kind === 'bud')) {
       stunBoss(this.boss, this.world, TUNING.bosses.sundew.budsStun, 'buds');
     }
+  }
+
+  // ===========================================================================
+  // Музыка: интенсивность по тому, что происходит
+  // ===========================================================================
+
+  private updateMusic(): void {
+    const p = this.player;
+    const near = this.enemies.filter((e) => !e.dead && e.awake && e.kind !== 'boss'
+      && Math.abs(e.y - p.y) < 480 && Math.hypot(e.x - p.x, e.y - p.y) < 480).length;
+    let intensity = this.plan.isTutorial ? 0 : 1;
+    if (near >= 1) intensity = 2;
+    if (near >= 4 || this.comboTier() >= 2) intensity = 3;
+    // Погоня: предупреждение и волна — громче, чем бой.
+    if (this.chase?.phase === 1) intensity = Math.max(intensity, 2);
+    if (this.chase?.phase === 2 || this.lava) intensity = 3;
+    const boss = !!(this.boss && this.arenaLocked && !this.boss.dead);
+    music.set({
+      biome: this.plan.biomeIndex,
+      intensity,
+      boss,
+      enraged: boss && !!this.boss?.boss?.phase2,
+      sparkle: this.comboTier() >= 2,
+      ducked: this.mode !== 'play' && this.mode !== 'exit',
+    });
   }
 
   // ===========================================================================

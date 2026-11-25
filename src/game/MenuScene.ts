@@ -5,6 +5,7 @@ import { sfx } from './sfx';
 import { isTouchDevice, openTouchEditor } from './touch';
 import { biomeKey, createBiomeTextures, createCommonTextures, toColor } from './textures';
 import { loadBestScore, loadRun, newRun, type RunState } from './upgrades';
+import { music } from './music';
 import { RENDER_SCALE, setupView, viewHeight, viewWidth } from './view';
 
 const SCROLL_SPEED = 40;
@@ -109,6 +110,8 @@ export class MenuScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
+    // Тихая музыка Берега в меню (заиграет после первого действия игрока — так требует браузер).
+    music.set({ biome: 0, intensity: 1, boss: false, enraged: false, sparkle: false, ducked: false });
     const dy = (SCROLL_SPEED * delta) / 1000;
     this.ground.tilePositionY -= dy;
     for (const p of this.props) {

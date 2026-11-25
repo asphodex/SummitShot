@@ -64,6 +64,11 @@ class Sfx {
     src.stop(t + duration + 0.02);
   }
 
+  /** Аудио для музыки (music.ts): контекст и буфер шума. null — звук ещё не разрешён браузером. */
+  audio(): { ctx: AudioContext; noise: AudioBuffer } | null {
+    return this.ctx && this.noiseBuffer ? { ctx: this.ctx, noise: this.noiseBuffer } : null;
+  }
+
   private jitter(): number {
     return 0.92 + Math.random() * 0.16;
   }
