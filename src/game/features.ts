@@ -82,7 +82,8 @@ function fillBand(layout: Layout, y: number, h: number, gaps: [number, number][]
 /**
  * Уступ: скальный пояс во всю ширину. Обход — пологий подъём у одного края (далеко),
  * короткий путь — карабкаться по стене (медленно, тратит выносливость, стрелять нельзя).
- * В тропиках вместо подъёма бывает расщелина с бревном — пролезть только пригнувшись.
+ * В тропиках вместо лестницы бывает расщелина: вход под нависшим камнем (пригнуться),
+ * дальше крутая тропа — медленно, но без затрат выносливости.
  */
 function addLedge(layout: Layout, rng: Rng, plan: LevelPlan, y: number, yBottom: number): void {
   addCliffBand(layout, rng, plan, y, yBottom - y, true);
@@ -99,7 +100,9 @@ function addCliffBand(layout: Layout, rng: Rng, plan: LevelPlan, y: number, h: n
   if (crevice) {
     const cx = rng.between(layout.minX + 80, layout.maxX - 80);
     pass = [cx - C.CREVICE_WIDTH / 2, cx + C.CREVICE_WIDTH / 2];
-    layout.beams.push({ x1: pass[0] - 12, x2: pass[1] + 12, y: y + h / 2 });
+    // Нависший камень у входа — под ним пригнуться, дальше крутая тропа вверх.
+    layout.beams.push({ x1: pass[0] - 12, x2: pass[1] + 12, y: y + h - 22 });
+    layout.gullies.push({ x: pass[0], y, w: pass[1] - pass[0], h });
   } else {
     pass = left
       ? [layout.minX - EDGE_PAD, layout.minX + C.RAMP_WIDTH]

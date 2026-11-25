@@ -351,6 +351,9 @@ export const LEDGE_THICKNESS = [130, 175];
 export const RAMP_WIDTH = 130;
 export const CLIMB_WIDTH = 150;
 export const CREVICE_WIDTH = 80;
+/** Крутая тропа в расщелине: доля обычной скорости и длина "шага" для покачивания и звука. */
+export const GULLY_SPEED_MUL = 0.6;
+export const GULLY_STEP = 26;
 /** Ворота: толщина каменной стены и ширина проёма под бревном. */
 export const GATE_THICKNESS = 44;
 export const GATE_OPENING = 96;

@@ -33,6 +33,7 @@ export class Terrain {
   readonly walls: RectSpot[];
   readonly climbs: RectSpot[];
   private readonly ramps: RectSpot[];
+  private readonly gullies: RectSpot[];
   private readonly drops: RectSpot[];
   private readonly traps: Trap[];
   private time = 0;
@@ -41,6 +42,7 @@ export class Terrain {
     this.walls = layout.walls;
     this.climbs = layout.climbs;
     this.ramps = layout.ramps;
+    this.gullies = layout.gullies;
     this.drops = layout.drops;
     for (const r of layout.ledges) drawTier(scene, r);
     for (const r of layout.ravines) drawRavine(scene, r, biome);
@@ -54,6 +56,7 @@ export class Terrain {
       if (t.spot.kind === 'rockfall') drawRockfallZone(t.g, t.spot, biome);
     }
     for (const r of layout.ramps) drawRamp(scene, r, biome);
+    for (const r of layout.gullies) drawGully(scene, r, biome);
     for (const r of layout.climbs) drawClimb(scene, r, biome);
     for (const r of layout.walls) drawWall(scene, r, biome);
   }
@@ -102,9 +105,12 @@ export class Terrain {
     return false;
   }
 
-  /** На лестнице в обход уступа. */
-  onStairs(x: number, y: number): boolean {
-    return this.ramps.some((r) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h);
+  /** Подъём под ногами: лестница, крутая тропа или ровная земля. */
+  slopeAt(x: number, y: number): 'stairs' | 'gully' | null {
+    const inside = (r: RectSpot) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h;
+    if (this.ramps.some(inside)) return 'stairs';
+    if (this.gullies.some(inside)) return 'gully';
+    return null;
   }
 
   /** Стена для карабканья под точкой (null — не на стене). */
@@ -320,6 +326,33 @@ function drawRockfallZone(g: Phaser.GameObjects.Graphics, s: TrapSpot, b: Biome)
   for (let i = 0; i < Math.round(s.h / 120); i++) {
     const y = s.y + 60 + i * 120;
     g.lineBetween(s.x + 40 + i * 60, y, s.x + 90 + i * 60, y + 18);
+  }
+}
+
+/** Крутая тропа в расщелине: осыпь между тёмными стенками и стрелки вверх. */
+function drawGully(scene: Phaser.Scene, r: RectSpot, b: Biome): void {
+  const g = scene.add.graphics().setDepth(C.DEPTH.decal + 0.6);
+  const dark = toColor(b.cliffDark);
+  g.fillStyle(toColor(b.groundDark), 1).fillRect(r.x, r.y, r.w, r.h);
+  // Осыпь: мелкие камни, гуще к краям.
+  for (let y = r.y + 6; y < r.y + r.h; y += 9) {
+    for (let x = r.x + 4; x < r.x + r.w - 4; x += 10) {
+      const k = hash(x, y);
+      if (k < 0.55) continue;
+      g.fillStyle(k > 0.85 ? toColor(b.rockLight) : toColor(b.rockDark), 0.8).fillCircle(x + k * 6, y, 1.5 + k * 2);
+    }
+  }
+  for (let i = 0; i < 3; i++) {
+    g.fillStyle(dark, 0.3).fillRect(r.x, r.y, 4 + i * 5, r.h).fillRect(r.x + r.w - 4 - i * 5, r.y, 4 + i * 5, r.h);
+  }
+  const cx = r.x + r.w / 2;
+  g.lineStyle(3, toColor(b.groundLight), 0.55);
+  for (let y = r.y + 20; y < r.y + r.h - 36; y += 34) {
+    g.beginPath();
+    g.moveTo(cx - 10, y + 7);
+    g.lineTo(cx, y);
+    g.lineTo(cx + 10, y + 7);
+    g.strokePath();
   }
 }
 

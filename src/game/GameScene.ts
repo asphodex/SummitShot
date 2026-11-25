@@ -1119,7 +1119,7 @@ export class GameScene extends Phaser.Scene {
         * (p.crouch ? C.CROUCH_SPEED_MUL : 1)
         * (pool ? C.POOL_SLOW_MUL : 1)
         * (this.chase ? this.chase.dragAt(p.y) : 1)
-        * (this.terrain.onStairs(p.x, p.y) ? C.STAIRS_SPEED_MUL : 1);
+        * this.slopeSpeed();
       const k = Math.min(1, dt * C.PLAYER_ACCEL);
       p.vx += (move.x * speed - p.vx) * k;
       p.vy += (move.y * speed - p.vy) * k;
@@ -1147,6 +1147,12 @@ export class GameScene extends Phaser.Scene {
     p.y += p.vy * dt;
     this.collidePlayer();
     this.checkDrop(prevY);
+  }
+
+  /** Множитель скорости на подъёме: лестница чуть медленнее, крутая тропа — заметно. */
+  private slopeSpeed(): number {
+    const slope = this.terrain.slopeAt(this.player.x, this.player.y);
+    return slope === 'stairs' ? C.STAIRS_SPEED_MUL : slope === 'gully' ? C.GULLY_SPEED_MUL : 1;
   }
 
   /** У обрыва: снизу — прыжок на дно ущелья, со дна обратно — упор. */
@@ -1386,12 +1392,17 @@ export class GameScene extends Phaser.Scene {
     p.squash *= Math.max(0, 1 - dt * 10);
 
     const moving = Math.hypot(p.vx, p.vy) > 30 && p.roll <= 0;
-    const stairs = this.terrain.onStairs(p.x, p.y);
-    // На лестнице покачивание привязано к ступеням: шаг — вверх-вниз, со звуком.
+    const slope = this.terrain.slopeAt(p.x, p.y);
+    // На подъёме покачивание привязано к шагам по высоте: ступени лестницы или шаги по осыпи, со звуком.
+    const stepLen = slope === 'gully' ? C.GULLY_STEP : C.STAIR_STEP;
     const hop = p.jump > 0 ? Math.sin((1 - p.jump / C.JUMP_TIME) * Math.PI) * 22 : 0;
-    const bob = hop + (!moving ? 0 : stairs ? Math.abs(Math.sin((p.y / C.STAIR_STEP) * Math.PI)) * 5 : Math.abs(Math.sin(p.walk)) * 3);
-    const stepIndex = Math.floor(p.y / C.STAIR_STEP);
-    if (stairs && moving && stepIndex !== this.lastStair) sfx.step();
+    const bob = hop + (!moving ? 0 : slope ? Math.abs(Math.sin((p.y / stepLen) * Math.PI)) * 5 : Math.abs(Math.sin(p.walk)) * 3);
+    const stepIndex = Math.floor(p.y / stepLen);
+    if (slope && moving && stepIndex !== this.lastStair) {
+      sfx.step();
+      // По осыпи из-под ног сыплется каменная крошка.
+      if (slope === 'gully') this.dust.explode(3, p.x, p.y + 6);
+    }
     this.lastStair = stepIndex;
     this.syncClimbPose();
     const sx = 1 + p.crouchK * 0.14 - p.squash * 0.5;

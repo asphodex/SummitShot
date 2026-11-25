@@ -89,6 +89,8 @@ export interface Layout {
   climbs: RectSpot[];
   /** Пологие подъёмы — только картинка, проход в обход уступа. */
   ramps: RectSpot[];
+  /** Крутые тропы в расщелинах уступа: вход под нависшим камнем, дальше медленный подъём. */
+  gullies: RectSpot[];
   /** Полосы уступов во всю ширину: выше уступа — следующий ярус (светлее, с тенью от скалы). */
   ledges: RectSpot[];
   /** Дно ущелий — нижний ярус (только картинка). */
@@ -133,6 +135,7 @@ export function generateLayout(plan: LevelPlan): Layout {
     walls: [],
     climbs: [],
     ramps: [],
+    gullies: [],
     ledges: [],
     ravines: [],
     drops: [],
