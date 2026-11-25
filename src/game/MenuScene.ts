@@ -3,17 +3,15 @@ import { DEPTH, FONT, GAME_TITLE, LEVELS_PER_SEASON } from './constants';
 import { getSeason, planLevel } from './season';
 import { sfx } from './sfx';
 import { isTouchDevice, openTouchEditor } from './touch';
-import { biomeKey, createBiomeTextures, createCommonTextures, toColor } from './textures';
-import { loadRun, newRun, type RunState } from './upgrades';
-import { RENDER_SCALE, setupView, viewHeight, viewWidth } from './view';
+import { createCommonTextures, createPanorama } from './textures';
+import { loadBestScore, loadRun, newRun, type RunState } from './upgrades';
+import { music } from './music';
+import { setupView, viewHeight, viewWidth } from './view';
 
-const SCROLL_SPEED = 40;
-
-/** Титульный экран: живой фон-восхождение и кнопки "Новый забег" / "Продолжить". */
+/** Титульный экран с видом на вершину. */
 export class MenuScene extends Phaser.Scene {
-  private ground!: Phaser.GameObjects.TileSprite;
-  private props: Phaser.GameObjects.Image[] = [];
   private scout!: Phaser.GameObjects.Image;
+  private buttonScale = 1;
 
   constructor() {
     super('MenuScene');
@@ -28,70 +26,76 @@ export class MenuScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scale.off(Phaser.Scale.Events.RESIZE, onResize));
     const saved = loadRun();
     const season = saved?.season ?? 0;
-    const biome = getSeason(season).biomes[0];
+    const w = viewWidth(this);
+    const h = viewHeight(this);
+    const cx = w / 2;
+    const touch = isTouchDevice();
+    const portrait = h > w;
+    const crowded = touch && saved && h < 760;
+    this.buttonScale = crowded ? 0.9 : Phaser.Math.Clamp(h / 800, 1, 1.65);
+    const scoutScale = crowded ? 0.76 : this.buttonScale;
     createCommonTextures(this);
-    createBiomeTextures(this, biome, 0);
-
-    this.ground = this.add.tileSprite(0, 0, viewWidth(this), viewHeight(this), biomeKey(biome, 'ground')).setOrigin(0).setTileScale(1 / RENDER_SCALE);
-    this.props = [];
-    for (let i = 0; i < Math.round(viewWidth(this) / 70); i++) {
-      const left = i % 2 === 0;
-      const tree = Math.random() < 0.5;
-      const img = this.add
-        .image(left ? Phaser.Math.Between(40, viewWidth(this) * 0.28) : Phaser.Math.Between(viewWidth(this) * 0.72, viewWidth(this) - 40), Phaser.Math.Between(-60, viewHeight(this)), biomeKey(biome, tree ? 'tree' : 'rock1'))
-        .setOrigin(0.5, 0.9)
-        .setScale(Phaser.Math.FloatBetween(0.7, 1.1));
-      this.props.push(img);
-    }
-    this.scout = this.add.image(viewWidth(this) / 2, viewHeight(this) - 120, 'player').setOrigin(0.5, 0.9).setScale(1.6);
-    this.add.image(viewWidth(this) / 2, viewHeight(this) - 120, 'shadow').setScale(0.9).setDepth(-1);
+    createPanorama(this);
+    this.add.image(cx, 0, 'summit').setOrigin(0.5, 0).setDisplaySize(Math.max(w, h * 1.65), h);
+    this.add.image(cx, h * 0.837, 'shadow').setScale(1.7 * scoutScale, 0.8 * scoutScale);
+    this.scout = this.add.image(cx, h * 0.837, 'scoutMenu').setOrigin(0.5, 0.94).setScale(scoutScale);
     this.add.particles(0, 0, 'soft', {
-      x: { min: 0, max: viewWidth(this) }, y: { min: 0, max: viewHeight(this) }, lifespan: 4000,
-      speedY: { min: -25, max: -5 }, scale: { start: 0.3, end: 0 }, alpha: { start: 0.7, end: 0 },
-      blendMode: 'ADD', frequency: 120,
-    }).setDepth(DEPTH.overlay);
-    this.add.image(0, 0, 'fog').setOrigin(0).setDisplaySize(viewWidth(this), 220).setTint(toColor(biome.fog)).setAlpha(0.7).setDepth(DEPTH.overlay);
-    this.add.image(0, 0, 'vignette').setOrigin(0).setDisplaySize(viewWidth(this), viewHeight(this)).setDepth(DEPTH.overlay);
-
-    const title = this.add.text(viewWidth(this) / 2, 120, GAME_TITLE, {
-      fontFamily: FONT, fontSize: '68px', fontStyle: 'bold', color: '#fff6dc', stroke: '#1a1020', strokeThickness: 10,
-    }).setOrigin(0.5).setScale(0.6).setAlpha(0).setDepth(DEPTH.hud);
-    this.tweens.add({ targets: title, scale: 1, alpha: 1, duration: 700, ease: 'Back.Out' });
-    this.tweens.add({ targets: title, angle: 1.5, duration: 1800, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
-    this.add.text(viewWidth(this) / 2, 178, `Сезон ${season + 1} · ${getSeason(season).name}`, {
-      fontFamily: FONT, fontSize: '22px', fontStyle: 'bold', color: '#ffd8a0', stroke: '#1a1020', strokeThickness: 5,
+      x: { min: 0, max: w }, y: { min: h * 0.6, max: h }, lifespan: 4900,
+      speedX: { min: 10, max: 35 }, speedY: { min: -38, max: -14 },
+      scale: { start: 0.28, end: 0 }, alpha: { start: 0.8, end: 0 }, tint: 0xffc64a,
+      blendMode: 'ADD', frequency: 95,
+    });
+    const titleScale = portrait ? 1.23 : 1;
+    const title = this.add.text(cx, h * 0.22, GAME_TITLE, {
+      fontFamily: FONT, fontSize: '76px', fontStyle: 'bold', color: '#fff7d9',
+      stroke: '#132c3b', strokeThickness: 11,
+      shadow: { offsetY: 6, color: '#102432', stroke: true, fill: true },
+    }).setOrigin(0.5).setScale(0.85).setAlpha(0).setDepth(DEPTH.hud);
+    this.tweens.add({ targets: title, scale: titleScale, alpha: 1, duration: 650, ease: 'Back.Out' });
+    this.add.text(cx, h * 0.22 + 63 * titleScale, `Сезон ${season + 1}  ·  ${getSeason(season).name}`, {
+      fontFamily: FONT, fontSize: portrait ? '32px' : '21px', fontStyle: 'bold', color: '#ffe6ad', stroke: '#193446', strokeThickness: 5,
     }).setOrigin(0.5).setDepth(DEPTH.hud);
 
-    let y = 268;
+    const best = loadBestScore();
+    if (best > 0) {
+      this.add.text(cx, h * 0.22 + 96 * titleScale, `Рекорд: ${best.toLocaleString('ru-RU')}`, {
+        fontFamily: FONT, fontSize: portrait ? '24px' : '18px', fontStyle: 'bold', color: '#fff3c4', stroke: '#1a1020', strokeThickness: 4,
+      }).setOrigin(0.5).setDepth(DEPTH.hud);
+    }
+
+    const spacing = 72 * this.buttonScale;
+    let y = h * 0.44;
     if (saved) {
       const plan = planLevel(saved.season, saved.level, saved.seed);
       this.button(y, `Продолжить · ${plan.biome.name} ${saved.level}/${LEVELS_PER_SEASON}`, () => this.start(saved));
-      y += 70;
+      y += spacing;
     }
     this.button(y, 'Новый забег', () => this.start(newRun(season)), !saved);
-    const touch = isTouchDevice();
-    if (touch) this.button(y + 70, 'Настроить управление', () => openTouchEditor(this, () => undefined), false);
-
-    const controls = touch
-      ? 'Джойстик — идти     Стрельба — автоматически     Рывок и Присед — кнопки     II — пауза'
-      : 'WASD / стрелки — идти     Shift — перекат     C / ПКМ — присесть     Esc — пауза';
-    this.add.text(viewWidth(this) / 2, viewHeight(this) - 44, controls, {
-      fontFamily: FONT, fontSize: '17px', fontStyle: 'bold', color: '#ffffff', stroke: '#1a1020', strokeThickness: 4,
-    }).setOrigin(0.5).setDepth(DEPTH.hud);
+    if (touch) this.button(y + spacing, 'Настроить управление', () => openTouchEditor(this, () => undefined), false);
   }
 
   private button(y: number, label: string, onClick: () => void, primary = true): void {
-    const text = this.add.text(viewWidth(this) / 2, y, label, {
-      fontFamily: FONT, fontSize: '26px', fontStyle: 'bold',
-      color: '#1a1020', backgroundColor: primary ? '#ffd23f' : '#f3ead6', padding: { x: 26, y: 12 },
-    }).setOrigin(0.5).setDepth(DEPTH.hud).setInteractive({ useHandCursor: true });
-    text.on('pointerover', () => {
+    const text = this.add.text(0, 0, label, {
+      fontFamily: FONT, fontSize: '23px', fontStyle: 'bold', color: primary ? '#342733' : '#fff3d4',
+    }).setOrigin(0.5);
+    const w = Math.max(292, text.width + 78);
+    const plate = this.add.graphics();
+    plate.fillStyle(0x102535).fillRoundedRect(-w / 2 - 3, -30, w + 6, 65, 16);
+    plate.fillStyle(primary ? 0xd78033 : 0x173344).fillRoundedRect(-w / 2, -27, w, 59, 13);
+    plate.fillStyle(primary ? 0xffcf60 : 0x285365).fillRoundedRect(-w / 2, -27, w, 53, 13);
+    plate.lineStyle(2, primary ? 0xffedac : 0x679092).strokeRoundedRect(-w / 2 + 2, -25, w - 4, 49, 11);
+    for (const x of [24 - w / 2, w / 2 - 24]) {
+      plate.fillStyle(primary ? 0xab6124 : 0xffd675).fillTriangle(x - 4, -6, x + 3, 0, x - 4, 6);
+    }
+    const button = this.add.container(viewWidth(this) / 2, y, [plate, text])
+      .setSize(w, 60).setScale(this.buttonScale).setDepth(DEPTH.hud).setInteractive({ useHandCursor: true });
+    button.on('pointerover', () => {
       sfx.unlock();
       sfx.select();
-      this.tweens.add({ targets: text, scale: 1.08, duration: 120 });
+      this.tweens.add({ targets: button, scale: this.buttonScale * 1.04, duration: 120 });
     });
-    text.on('pointerout', () => this.tweens.add({ targets: text, scale: 1, duration: 120 }));
-    text.on('pointerdown', onClick);
+    button.on('pointerout', () => this.tweens.add({ targets: button, scale: this.buttonScale, duration: 120 }));
+    button.on('pointerdown', onClick);
   }
 
   private start(run: RunState): void {
@@ -101,16 +105,10 @@ export class MenuScene extends Phaser.Scene {
     this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start('GameScene', { run }));
   }
 
-  update(time: number, delta: number): void {
-    const dy = (SCROLL_SPEED * delta) / 1000;
-    this.ground.tilePositionY -= dy;
-    for (const p of this.props) {
-      p.y += dy;
-      if (p.y > viewHeight(this) + 120) p.y = -40;
-      p.setDepth(p.y);
-    }
-    this.scout.setDepth(this.scout.y);
-    this.scout.y = viewHeight(this) - 120 - Math.abs(Math.sin(time / 160)) * 5;
-    this.scout.setRotation(Math.sin(time / 160) * 0.06);
+  update(time: number): void {
+    // Тихая музыка Берега в меню (заиграет после первого действия игрока — так требует браузер).
+    music.set({ biome: 0, intensity: 1, boss: false, enraged: false, sparkle: false, ducked: false });
+    this.scout.setRotation(Math.sin(time / 740) * 0.025);
+    this.scout.scaleY = this.scout.scaleX * (1 + Math.sin(time / 520) * 0.02);
   }
 }

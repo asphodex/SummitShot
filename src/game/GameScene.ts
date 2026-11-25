@@ -1,6 +1,11 @@
 import Phaser from 'phaser';
 import * as C from './constants';
+import { Chase } from './chase';
+import { LavaFlood } from './lavaflood';
+import { Terrain } from './terrain';
+import { abilityIcon } from './abilityIcons';
 import { showChoice } from './choice';
+import { bossDamageMul, bossDeflects, bossHpMul, isBossStunned, stunBoss } from './bosses';
 import {
   ENEMY_DEFS,
   initialState,
@@ -9,6 +14,7 @@ import {
   thinkEnemy,
   type Enemy,
   type EnemyWorld,
+  type StunReason,
 } from './enemies';
 import { isDawn, nightness, phaseHint, phaseOf, skyColor, strengthFor, type DayPhase } from './daycycle';
 import { Hud } from './hud';
@@ -17,14 +23,17 @@ import { isTouchDevice, openTouchEditor, TouchControls } from './touch';
 import { Tutorial } from './tutorial';
 import { BEAM_HALF_THICKNESS, generateLayout, type Arena, type Layout } from './level';
 import { getSeason, planLevel, type EnemyKind, type LevelPlan } from './season';
+import { music } from './music';
 import { sfx } from './sfx';
 import {
   DAMAGE_FONT_CHARS,
   biomeKey,
+  cliffKey,
   createBiomeTextures,
   createCommonTextures,
   createDamageFont,
   enemyTint,
+  makeTexture,
   toColor,
 } from './textures';
 import {
@@ -35,8 +44,12 @@ import {
   loadRun,
   markTutorialDone,
   newRun,
+  respawnFromCheckpoint,
   rollChoices,
   saveRun,
+  setCheckpoint,
+  submitScore,
+  loadBestScore,
   type AbilityId,
   type RunState,
 } from './upgrades';
@@ -46,7 +59,12 @@ type Mode = 'play' | 'choice' | 'exit' | 'dead' | 'pause' | 'ending';
 type KeyName = 'up' | 'down' | 'left' | 'right' | 'up2' | 'down2' | 'left2' | 'right2' | 'fire' | 'roll' | 'crouch' | 'crouch2';
 type Img = Phaser.GameObjects.Image;
 
-interface Obstacle { x: number; y: number; r: number }
+interface Obstacle {
+  x: number; y: number; r: number;
+  /** Ледяная колонна: её можно разбить (картинка и тень — в parts). */
+  ice?: boolean;
+  parts?: Img[];
+}
 interface Beam { x1: number; x2: number; y: number }
 interface Pool { x: number; y: number; rx: number; ry: number }
 
@@ -70,6 +88,17 @@ interface Orb {
   value: number; age: number; sprite: Img; shadow: Img;
 }
 
+/** Стрела-ласточка: летает сама, с инерцией. */
+interface Swallow {
+  x: number; y: number; vx: number; vy: number;
+  sprite: Img;
+  target: Enemy | null;
+  /** Последний, кого ударила, — следующей выбирает другого, если есть. */
+  last: Enemy | null;
+  /** Сидит на орбите (точно следует за своим местом вокруг героя). */
+  docked: boolean;
+}
+
 interface Blast { x: number; y: number; r: number; timer: number; delay: number; ring: Img; fill: Img; power: number }
 
 interface Player {
@@ -82,11 +111,15 @@ interface Player {
   aim: number; squash: number; walk: number; dustTimer: number;
   sprite: Img; shadow: Img; bow: Img;
   // Активная броня и пассивки.
-  orbitAngle: number; orbitSprites: Img[];
+  orbitAngle: number; swallows: Swallow[];
   // Анимация лука: угол на экране, отдача после выстрела, натяжение и стрела на тетиве.
   bowAngle: number; bowKick: number; bowDraw: number; nocked: Img;
   shieldReady: boolean; shieldTimer: number; shieldRing: Img;
   lightningTimer: number; secondWindUsed: boolean;
+  /** Карабкается по скальной стене: медленно, тратит выносливость, не стреляет. */
+  onWall: boolean;
+  /** Прыжок с обрыва: сколько секунд осталось, откуда и куда по высоте. */
+  jump: number; jumpFromY: number; jumpToY: number;
 }
 
 /** Как враг получил урон — от этого зависят эффекты. */
@@ -173,6 +206,10 @@ export class GameScene extends Phaser.Scene {
   private thornsHitAt = new Map<Enemy, number>();
   /** Время уровня, когда началась битва с боссом. */
   private bossStartTime = 0;
+  /** Сколько урона герой получил к началу битвы с боссом — чтобы понять, была ли победа чистой. */
+  private bossStartDamage = 0;
+  /** Награда за босса за мастерство (null — обычный выбор из 3). */
+  private bossBonus: string | null = null;
   /** Счётчик FPS (клавиша F) — чтобы проверять производительность на своём ПК. */
   private fpsText: Phaser.GameObjects.Text | null = null;
   /** Пул всплывающих цифр урона. */
@@ -183,6 +220,29 @@ export class GameScene extends Phaser.Scene {
   private lastCullY = Number.NaN;
   /** Вертолёт финальной катсцены. */
   private heli: { body: Img; rotor: Img; shadow: Img; ladder: Phaser.GameObjects.Graphics; chop: number } | null = null;
+  /** Эффекты босса поверх спрайта (панцирь краба и т.п.). */
+  private bossFx: Phaser.GameObjects.Graphics | null = null;
+  /** Серия убийств: длина и сколько секунд осталось до обрыва. */
+  private combo = 0;
+  private comboTimer = 0;
+  /** Сколько урона герой получил к началу уровня — для бонуса "без урона". */
+  private levelStartDamage = 0;
+  /** Номер ступени, на которой стоял герой (для звука шагов по лестнице). */
+  private lastStair = 0;
+  /** Сейчас нарисован в позе лазания. */
+  private climbPose = false;
+  /** Тайники уровня. */
+  private caches: { x: number; y: number; sprite: Img; open: boolean }[] = [];
+  /** Последняя проверка, видит ли враг героя. */
+  private sightCache = new Map<Enemy, { at: number; sees: boolean }>();
+  /** Когда каждый враг в последний раз наступил на шипы. */
+  private spikeHitAt = new Map<Enemy, number>();
+  /** Скалы, стены для карабканья и прочая местность вылазки. */
+  private terrain!: Terrain;
+  /** Лава на арене финального босса во второй фазе. */
+  private lava: LavaFlood | null = null;
+  /** Стихия уровня-погони (null — обычный уровень). */
+  private chase: Chase | null = null;
 
   constructor() {
     super('GameScene');
@@ -205,6 +265,7 @@ export class GameScene extends Phaser.Scene {
     createDamageFont(this);
     createBiomeTextures(this, this.plan.biome, this.plan.biomeIndex);
     if (run.xpNeeded <= 0) run.xpNeeded = this.computeXpNeeded();
+    this.levelStartDamage = run.stats.damageTaken;
     saveRun(run);
 
     const cam = this.cameras.main;
@@ -219,6 +280,7 @@ export class GameScene extends Phaser.Scene {
     this.touch = isTouchDevice() ? new TouchControls(this, () => this.togglePause()) : null;
     this.hud = new Hud(this, this.plan.biome.name, run.level);
     if (this.plan.isTutorial) this.startTutorial();
+    if (this.plan.isChase) this.startChase();
 
     cam.scrollY = this.plan.length - this.worldViewH() + this.cameraDrop();
     cam.fadeIn(450, 20, 10, 30);
@@ -252,6 +314,8 @@ export class GameScene extends Phaser.Scene {
     this.orbitHitAt.clear();
     this.thornsHitAt.clear();
     this.bossStartTime = 0;
+    this.bossStartDamage = 0;
+    this.bossBonus = null;
     this.heli = null;
     this.tutorial = null;
     this.mouseShotQueued = false;
@@ -264,11 +328,20 @@ export class GameScene extends Phaser.Scene {
     this.endTarget = null;
     this.climbing = false;
     this.ladderLength = 0;
+    this.chase = null;
+    this.combo = 0;
+    this.comboTimer = 0;
+    this.caches = [];
+    this.spikeHitAt.clear();
+    this.sightCache.clear();
+    this.bossFx = null;
+    this.brokenPillars = [];
+    this.lava = null;
   }
 
   /**
    * Сколько опыта нужно до следующего усиления: весь опыт врагов этого уровня
-   * × levelsPerUpgrade из конфига (≈ одно усиление на 1.15 уровня, если зачищать всё).
+   * × levelsPerUpgrade из конфига (≈ одно усиление на 0.7 уровня, если зачищать всё).
    */
   private computeXpNeeded(): number {
     const spawnXp = this.layout.spawns.reduce((sum, s) => sum + ENEMY_DEFS[s.kind].xp, 0);
@@ -303,8 +376,19 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.buildCliffs();
+    this.terrain = new Terrain(this, this.layout, b);
+    for (const c of this.layout.caches) {
+      this.add.image(c.x + 3, c.y + 2, 'shadow').setScale(0.7, 0.5).setDepth(C.DEPTH.shadow);
+      const sprite = this.add.image(c.x, c.y, 'chest').setOrigin(0.5, 0.88).setDepth(C.DEPTH.world + c.y);
+      this.tweens.add({ targets: sprite, scaleY: 1.06, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+      this.caches.push({ x: c.x, y: c.y, sprite, open: false });
+    }
 
     for (const o of this.layout.obstacles) {
+      if (o.kind === 'ice') {
+        this.addIcePillar(o.x, o.y, o.r);
+        continue;
+      }
       const key = o.kind === 'tree' ? biomeKey(b, 'tree') : biomeKey(b, `rock${o.variant}`);
       const img = this.keepDecor(this.add.image(o.x, o.y, key).setScale(o.scale).setDepth(C.DEPTH.world + o.y), o.y);
       img.setOrigin(0.5, o.kind === 'tree' ? 0.94 : 0.6);
@@ -347,15 +431,12 @@ export class GameScene extends Phaser.Scene {
   }
 
   /**
-   * Смена суток по мере подъёма: экран темнеет, тёплые враги слабеют, ледяные крепнут.
-   * Считается весь подъём за забег, на текущем уровне — только самая высокая точка.
+   * Смена суток по игровому времени: экран темнеет, тёплые враги слабеют, ледяные крепнут.
+   * Время сохраняется между уровнями; на паузе и в меню выбора оно не идёт.
    */
   private updateDayCycle(initial = false): void {
-    // При первом вызове игрока ещё нет (мир строится раньше), а подъём на уровне — 0.
-    // Старт игрока — plan.length - 130 (см. createPlayer).
-    if (!initial) this.levelClimb = Math.max(this.levelClimb, this.plan.length - 130 - this.player.y);
-    const climb = this.totalClimb();
-    const night = this.plan.isTutorial ? 0 : nightness(climb);
+    const elapsed = this.run.stats.time;
+    const night = this.plan.isTutorial ? 0 : nightness(elapsed);
     this.sky.setFillStyle(skyColor(night), 1);
     // Ночью туман редеет — светлая дымка в темноте выглядела бы засветом.
     this.fog.setAlpha(C.FOG_ALPHA * (1 - night * 0.6));
@@ -363,13 +444,15 @@ export class GameScene extends Phaser.Scene {
     const phase = phaseOf(night);
     if (phase === this.dayPhase && !initial) return;
     this.dayPhase = phase;
-    const dawn = isDawn(climb);
+    const dawn = isDawn(elapsed);
     this.phaseText.setText(phaseHint(phase, dawn));
     if (initial) return;
     sfx.gateOpen();
   }
 
   private totalClimb(): number {
+    if (this.plan.isTutorial) return this.run.stats.climb;
+    this.levelClimb = Math.max(this.levelClimb, this.plan.length - 130 - this.player.y);
     return this.run.stats.climb + this.levelClimb;
   }
 
@@ -440,7 +523,7 @@ export class GameScene extends Phaser.Scene {
     this.hurtOverlay.setDisplaySize(width, height);
     this.sky?.setSize(width, height);
     this.phaseText?.setX(width - 16);
-    this.fpsText?.setPosition(width - 16, 82);
+    this.fpsText?.setPosition(width - 16, 150);
   }
 
   /** Окно изменило размер: подгоняем камеру и экранные слои. */
@@ -448,6 +531,7 @@ export class GameScene extends Phaser.Scene {
     this.uiCam?.setSize(this.scale.width, this.scale.height);
     this.fitCamera();
     this.fitOverlays();
+    if (this.pauseParts) this.drawPause();
     this.lastCullY = Number.NaN;
   }
 
@@ -457,7 +541,7 @@ export class GameScene extends Phaser.Scene {
       this.fpsText = null;
       return;
     }
-    this.fpsText = this.add.text(viewWidth(this) - 16, 82, '', {
+    this.fpsText = this.add.text(viewWidth(this) - 16, 150, '', {
       fontFamily: 'monospace', fontSize: '14px', color: '#9cffd6', backgroundColor: '#1a1020', padding: { x: 6, y: 3 },
     }).setOrigin(1, 0).setScrollFactor(0).setDepth(C.DEPTH.modal + 5);
   }
@@ -502,7 +586,7 @@ export class GameScene extends Phaser.Scene {
       for (const side of [0, 1]) {
         const x = side === 0 ? rng.between(-20, 20) : C.GAME_WIDTH - rng.between(-20, 20);
         const yy = y + rng.between(-14, 14);
-        this.keepDecor(this.add.image(x, yy, biomeKey(b, 'cliff'))
+        this.keepDecor(this.add.image(x, yy, cliffKey(b, yy))
           .setOrigin(0.5, 0.7)
           .setScale(rng.realInRange(0.8, 1.1))
           .setFlipX(side === 1)
@@ -529,7 +613,7 @@ export class GameScene extends Phaser.Scene {
       for (const side of [0, 1]) {
         const x = side === 0 ? rng.between(-20, 20) : C.GAME_WIDTH - rng.between(-20, 20);
         const yy = y + rng.between(-14, 14);
-        this.keepDecor(this.add.image(x, yy, biomeKey(b, 'cliff'))
+        this.keepDecor(this.add.image(x, yy, cliffKey(b, yy))
           .setOrigin(0.5, 0.7)
           .setScale(rng.realInRange(0.8, 1.1))
           .setFlipX(side === 1)
@@ -551,7 +635,7 @@ export class GameScene extends Phaser.Scene {
           const x = side === 0 ? -offset : C.GAME_WIDTH + offset;
           const yy = y + rng.between(-30, 30);
           const shade = Math.max(0x80, 0xd8 - col * 0x18);
-          this.keepDecor(this.add.image(x, yy, biomeKey(b, 'cliff'))
+          this.keepDecor(this.add.image(x, yy, cliffKey(b, yy))
             .setOrigin(0.5, 0.7)
             .setScale(rng.realInRange(1.1, 1.5))
             .setFlipX(rng.frac() < 0.5)
@@ -580,7 +664,48 @@ export class GameScene extends Phaser.Scene {
       .setTileScale(1 / RENDER_SCALE)
       .setDepth(C.DEPTH.world + arena.gateY);
     this.boss = this.createBoss(arena);
+    this.bossFx = this.add.graphics();
     if (this.isFinalLevel()) this.buildVolcanoCrater(arena);
+  }
+
+  /** Ледяная колонна (арена Снежного яка). grow — вырастает из земли. */
+  private addIcePillar(x: number, y: number, r: number, grow = false): void {
+    const img = this.add.image(x, y, 'icePillar').setOrigin(0.5, 0.88).setDepth(C.DEPTH.world + y);
+    const shadow = this.add.image(x + 4, y + 3, 'shadow').setScale((r * 2.6) / 64).setDepth(C.DEPTH.shadow);
+    this.obstacles.push({ x, y, r, ice: true, parts: [img, shadow] });
+    if (grow) {
+      img.setScale(1, 0);
+      this.tweens.add({ targets: img, scaleY: 1, duration: 450, ease: 'Back.Out' });
+      this.puff(x, y, 0xe8f6ff, 10);
+    }
+  }
+
+  /** Разбитые колонны запоминаем, чтобы як мог вырастить их снова. */
+  private brokenPillars: { x: number; y: number; r: number }[] = [];
+
+  private breakPillar(x: number, y: number, r: number): boolean {
+    const i = this.obstacles.findIndex((o) => o.ice && Math.hypot(o.x - x, o.y - y) < o.r + r);
+    if (i < 0) return false;
+    const [o] = this.obstacles.splice(i, 1);
+    for (const part of o.parts ?? []) part.destroy();
+    this.brokenPillars.push({ x: o.x, y: o.y, r: o.r });
+    sfx.boom();
+    sfx.frost();
+    this.chunks.particleTint = 0xd8f0ff;
+    this.chunks.explode(26, o.x, o.y - 40);
+    this.sparks.particleTint = 0xffffff;
+    this.sparks.explode(12, o.x, o.y - 50);
+    return true;
+  }
+
+  private regrowPillars(): void {
+    const p = this.player;
+    // Колонну прямо в герое не выращиваем — она остаётся в списке разбитых.
+    this.brokenPillars = this.brokenPillars.filter((s) => {
+      if (Math.hypot(p.x - s.x, p.y - s.y) < s.r + 30) return true;
+      this.addIcePillar(s.x, s.y, s.r, true);
+      return false;
+    });
   }
 
   private isFinalLevel(): boolean {
@@ -620,12 +745,14 @@ export class GameScene extends Phaser.Scene {
       shadow: this.add.image(x, y, 'shadow').setScale(0.55).setDepth(C.DEPTH.shadow),
       sprite: this.add.image(x, y, 'player').setOrigin(0.5, 0.9),
       bow: this.add.image(x, y, 'bow').setOrigin(0.25, 0.5),
-      orbitAngle: 0, orbitSprites: [],
+      orbitAngle: 0, swallows: [],
       bowAngle: -Math.PI / 2, bowKick: 0, bowDraw: 0,
       nocked: this.add.image(x, y, 'arrow').setOrigin(0.85, 0.5).setVisible(false),
       shieldReady: this.run.shield > 0, shieldTimer: 0,
       shieldRing: this.add.image(x, y, 'ring').setTint(0x7fd8ff).setScale(0.5).setAlpha(0),
       lightningTimer: C.LIGHTNING_INTERVAL, secondWindUsed: false,
+      onWall: false,
+      jump: 0, jumpFromY: 0, jumpToY: 0,
     };
   }
 
@@ -658,7 +785,8 @@ export class GameScene extends Phaser.Scene {
     const b = this.plan.biome;
     // Босс подчиняется тому же правилу роста HP, что и обычные враги; финальный — крупнее.
     const final = this.isFinalLevel();
-    const hp = Math.round(TUNING.enemies.bossBaseHp * enemyHpMultiplier(this.run) * (final ? TUNING.enemies.finalBossHpMul : 1) * this.bossHpBoost());
+    const hp = Math.round(TUNING.enemies.bossBaseHp * enemyHpMultiplier(this.run) * (final ? TUNING.enemies.finalBossHpMul : 1)
+      * this.bossHpBoost() * bossHpMul(b.id.replace(/^dusk-/, '')));
     const e = this.createEnemy(b.enemies[0], arena.bossX, arena.bossY);
     e.kind = 'boss';
     e.state = 'idle';
@@ -673,6 +801,7 @@ export class GameScene extends Phaser.Scene {
     e.flying = false;
     e.boss = {
       name: b.boss.name, patterns: b.boss.patterns, pattern: null, lastPattern: null,
+      id: b.id.replace(/^dusk-/, ''), stun: 0, attacks: 0, facing: Math.PI / 2, flipped: false,
       cooldown: 1.5, step: 0, stepTimer: 0, spin: 0, phase2: false, minion: b.enemies[0],
     };
     return e;
@@ -774,7 +903,63 @@ export class GameScene extends Phaser.Scene {
         this.killEnemy(e);
       },
       healAround: (healer, radius, fraction) => this.healAround(healer, radius, fraction),
+      bossStunned: (e, reason) => this.onBossStunned(e, reason),
+      rockNear: (x, y, r) => this.obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < o.r + r),
+      breakPillar: (x, y, r) => this.breakPillar(x, y, r),
+      regrowPillars: () => this.regrowPillars(),
+      hatchEgg: (e, kind, count) => this.hatchEgg(e, kind, count),
+      startLavaFlood: () => this.startLavaFlood(),
+      healBoss: (fraction, from) => this.healBoss(fraction, from),
+      bossEnraged: () => !!this.boss?.boss?.phase2,
+      countKind: (kind) => this.enemies.filter((e) => !e.dead && e.kind === kind).length,
     };
+  }
+
+  /** Бутон росянки подлечивает босса — по лозе пробегает зелёная вспышка. */
+  private healBoss(fraction: number, from: Enemy): void {
+    const boss = this.boss;
+    if (!boss || boss.dead || boss.hp >= boss.maxHp) return;
+    const heal = Math.round(boss.maxHp * fraction);
+    boss.hp = Math.min(boss.maxHp, boss.hp + heal);
+    this.popText(boss.x + Phaser.Math.Between(-30, 30), boss.y - boss.radius * 1.6, `+${heal}`, '#7fff9f', 16);
+    this.sparks.particleTint = 0x7fff9f;
+    this.sparks.emitParticleAt(from.x, from.y - 30, 3);
+  }
+
+  private startLavaFlood(): void {
+    const arena = this.arena;
+    if (!arena || this.lava) return;
+    this.lava = new LavaFlood(this, {
+      left: this.layout.minX, right: this.layout.maxX, top: arena.gateY + 60, bottom: arena.bottom - 20,
+    }, toColor(this.plan.biome.groundLight), this.player.x, this.player.y);
+    sfx.surge();
+    this.popText(this.player.x, this.player.y - 70, 'На острова!', '#ffd23f', 24);
+  }
+
+  private updateLava(dt: number): void {
+    const lava = this.lava;
+    if (!lava) return;
+    lava.update(dt);
+    lava.draw();
+    const p = this.player;
+    if (!lava.isSafe(p.x, p.y)) this.hurtPlayer(Math.round(this.run.maxHp * TUNING.bosses.lava.hit));
+    if (lava.risen && !lava.isSafe(p.x, p.y) && Math.random() < 0.3) {
+      this.chunks.particleTint = 0xff7a2f;
+      this.chunks.emitParticleAt(p.x, p.y, 1);
+    }
+  }
+
+  /** Яйцо скорпиона лопается — выбегают детёныши. Без опыта: яйцо нужно было разбить раньше. */
+  private hatchEgg(egg: Enemy, kind: EnemyKind, count: number): void {
+    egg.dead = true;
+    egg.sprite.destroy();
+    egg.shadow.destroy();
+    this.puff(egg.x, egg.y - 10, 0xefe2c4, 12);
+    sfx.kill();
+    for (let i = 0; i < count; i++) {
+      const m = this.createEnemy(kind, egg.x + (i - (count - 1) / 2) * 24, egg.y);
+      m.awake = true;
+    }
   }
 
   private healAround(healer: Enemy, radius: number, fraction: number): void {
@@ -808,6 +993,10 @@ export class GameScene extends Phaser.Scene {
 
     kb.on('keydown-ESC', () => this.togglePause());
     kb.on('keydown-F', () => this.toggleFps());
+    kb.on('keydown-M', () => {
+      const muted = music.toggleMute();
+      this.popText(this.player.x, this.player.y - 60, muted ? 'музыка выкл.' : 'музыка вкл.', '#e8dccc', 16);
+    });
     kb.on('keydown-ENTER', () => this.skipTutorial());
     kb.on('keydown-P', () => this.togglePause());
     // Окно потеряло фокус — ставим паузу, чтобы не умереть, пока игрок отошёл.
@@ -840,6 +1029,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.cullDecor();
+    this.updateMusic();
     this.updateDayCycle();
     this.updateFps();
     this.assignCameras();
@@ -850,17 +1040,25 @@ export class GameScene extends Phaser.Scene {
       run: this.run,
       stamina: this.player.stamina,
       progress: Phaser.Math.Clamp(1 - (this.player.y - C.EXIT_Y) / (this.plan.length - 130 - C.EXIT_Y), 0, 1),
+      combo: { count: this.combo, mul: this.comboMul(), left: this.comboTimer / C.COMBO_WINDOW },
       boss: this.boss && this.arenaLocked && !this.boss.dead
-        ? { name: this.boss.boss?.name ?? '', hp: this.boss.hp, maxHp: this.boss.maxHp }
+        ? { name: this.boss.boss?.name ?? '', hp: this.boss.hp, maxHp: this.boss.maxHp, stunned: isBossStunned(this.boss) }
         : null,
     }, dt);
   }
 
   private step(dt: number): void {
     this.levelTime += dt;
+    if (this.combo > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) this.combo = 0;
+    }
     this.run.stats.time += dt;
     this.updatePlayer(dt);
     this.updateCamera(dt);
+    this.updateTerrain(dt);
+    this.updateChase(dt);
+    this.updateLava(dt);
     this.updateShooting(dt);
     this.updateArrows(dt);
     this.updateArmor(dt);
@@ -906,8 +1104,16 @@ export class GameScene extends Phaser.Scene {
     p.invuln -= dt;
     p.staminaDelay -= dt;
 
+    if (p.jump > 0) {
+      this.updateJump(dt);
+      return;
+    }
+    const wall = p.roll > 0 ? null : this.terrain.climbAt(p.x, p.y);
+    p.onWall = !!wall;
     if (p.roll > 0) {
       this.updateRoll(dt);
+    } else if (wall) {
+      this.updateClimb(dt, move, wall);
     } else {
       p.crouch = this.keys.crouch.isDown || this.keys.crouch2.isDown || pointer.rightButtonDown() || !!this.touch?.crouching;
       if (Phaser.Input.Keyboard.JustDown(this.keys.roll) || touchRoll) this.tryRoll(move.x, move.y);
@@ -915,7 +1121,9 @@ export class GameScene extends Phaser.Scene {
       const pool = this.poolAt(p.x, p.y);
       const speed = C.PLAYER_BASE_SPEED * run.speedMul
         * (p.crouch ? C.CROUCH_SPEED_MUL : 1)
-        * (pool ? C.POOL_SLOW_MUL : 1);
+        * (pool ? C.POOL_SLOW_MUL : 1)
+        * (this.chase ? this.chase.dragAt(p.y) : 1)
+        * this.slopeSpeed();
       const k = Math.min(1, dt * C.PLAYER_ACCEL);
       p.vx += (move.x * speed - p.vx) * k;
       p.vy += (move.y * speed - p.vy) * k;
@@ -938,9 +1146,111 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    const prevY = p.y;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     this.collidePlayer();
+    this.checkDrop(prevY);
+  }
+
+  /** Множитель скорости на подъёме: лестница чуть медленнее, крутая тропа — заметно. */
+  private slopeSpeed(): number {
+    const slope = this.terrain.slopeAt(this.player.x, this.player.y);
+    return slope === 'stairs' ? C.STAIRS_SPEED_MUL : slope === 'gully' ? C.GULLY_SPEED_MUL : 1;
+  }
+
+  /** У обрыва: снизу — прыжок на дно ущелья, со дна обратно — упор. */
+  private checkDrop(prevY: number): void {
+    const p = this.player;
+    const drop = this.terrain.crossDrop(p.x, prevY, p.y, this.playerRadius());
+    if (!drop) return;
+    if (drop.kind === 'block') {
+      p.y = drop.y;
+      p.vy = Math.min(p.vy, 0);
+      return;
+    }
+    p.roll = 0;
+    p.jump = C.JUMP_TIME;
+    p.jumpFromY = p.y;
+    p.jumpToY = drop.landY;
+    sfx.roll();
+  }
+
+  /** Прыжок вниз: без управления, по дуге; на приземлении — пыль и приседание. */
+  private updateJump(dt: number): void {
+    const p = this.player;
+    p.jump -= dt;
+    const t = 1 - Math.max(0, p.jump) / C.JUMP_TIME;
+    p.y = Phaser.Math.Linear(p.jumpFromY, p.jumpToY, t);
+    p.vx *= Math.max(0, 1 - dt * 6);
+    p.x += p.vx * dt;
+    p.vy = 0;
+    if (p.jump > 0) return;
+    p.squash = 0.35;
+    this.dust.explode(12, p.x, p.y);
+    sfx.step();
+  }
+
+  /** Ловушки и тайники. */
+  private updateTerrain(dt: number): void {
+    const p = this.player;
+    const cam = this.cameras.main;
+    this.terrain.updateTraps(dt, p.x, p.y, cam.scrollY, cam.scrollY + this.worldViewH(), (x, y, r, d) => this.spawnBlast(x, y, r, d));
+    if (this.terrain.spikeUpAt(p.x, p.y)) this.hurtPlayer(Math.round(this.run.maxHp * C.SPIKE_HIT));
+    this.spikeEnemies();
+    for (const c of this.caches) {
+      if (!c.open && Math.hypot(c.x - p.x, c.y - p.y) < 34) this.openCache(c);
+    }
+  }
+
+  /** Шипы ранят и врагов — их можно заманить. */
+  private spikeEnemies(): void {
+    for (const e of this.enemies) {
+      if (e.dead || !e.awake || e.flying || e.kind === 'boss' || isHidden(e)) continue;
+      if (!this.terrain.spikeUpAt(e.x, e.y)) continue;
+      if (this.levelTime - (this.spikeHitAt.get(e) ?? -99) < 1) continue;
+      this.spikeHitAt.set(e, this.levelTime);
+      this.hitEnemy(e, e.maxHp * C.SPIKE_ENEMY_HIT * this.strengthOf(e), 0, -1);
+    }
+  }
+
+  /** Тайник: опыт и немного здоровья. */
+  private openCache(c: { x: number; y: number; sprite: Img; open: boolean }): void {
+    c.open = true;
+    this.tweens.killTweensOf(c.sprite);
+    c.sprite.setTexture('chestOpen').setScale(1);
+    sfx.levelUp();
+    this.sparks.particleTint = 0xffd23f;
+    this.sparks.explode(18, c.x, c.y - 24);
+    this.addScore(C.SCORE_CACHE);
+    const xp = this.run.xpNeeded * C.CACHE_XP;
+    for (let i = 0; i < 10; i++) this.spawnOrb(c.x, c.y - 20, xp / 10);
+    const heal = Math.round(Math.min(this.run.maxHp - this.run.hp, this.run.maxHp * C.CACHE_HEAL));
+    this.run.hp += heal;
+    this.popText(c.x, c.y - 60, heal > 0 ? `Тайник! +${heal}` : 'Тайник!', '#ffd23f', 22);
+  }
+
+  /** На стене: медленно, без переката и приседа; выносливость тает, на нуле — срыв вниз. */
+  private updateClimb(dt: number, move: { x: number; y: number }, wall: { x: number; y: number; w: number; h: number }): void {
+    const p = this.player;
+    p.crouch = false;
+    const speed = C.PLAYER_BASE_SPEED * this.run.speedMul * C.CLIMB_SPEED_MUL;
+    const k = Math.min(1, dt * C.PLAYER_ACCEL);
+    p.vx += (move.x * speed - p.vx) * k;
+    p.vy += (move.y * speed - p.vy) * k;
+    p.stamina -= C.CLIMB_STAMINA_DRAIN * dt;
+    p.staminaDelay = C.STAMINA_REGEN_DELAY;
+    p.walk += dt * Math.hypot(p.vx, p.vy) * 0.08;
+    if (Math.random() < dt * 4) this.dust.emitParticleAt(p.x + Phaser.Math.Between(-8, 8), p.y, 1);
+    if (p.stamina > 0) return;
+    // Сил не осталось — срывается к подножию стены.
+    p.stamina = 0;
+    p.y = wall.y + wall.h + C.PLAYER_RADIUS + 8;
+    p.vx = 0;
+    p.vy = 160;
+    this.dust.explode(10, p.x, p.y);
+    this.popText(p.x, p.y - 50, 'Сорвался!', '#ffb0a0', 20);
+    this.hurtPlayer(Math.round(this.run.maxHp * C.CLIMB_FALL_HIT));
   }
 
   private tryRoll(mx: number, my: number): void {
@@ -971,6 +1281,8 @@ export class GameScene extends Phaser.Scene {
   private updateRoll(dt: number): void {
     const p = this.player;
     p.roll -= dt;
+    // Перекатом стену не перепрыгнуть — на ней перекат обрывается.
+    if (this.terrain.climbAt(p.x, p.y)) p.roll = 0;
     const t = 1 - p.roll / C.ROLL_DURATION;
     const speed = C.ROLL_SPEED * (1 - t * 0.55);
     p.vx = p.rollDx * speed;
@@ -1016,6 +1328,7 @@ export class GameScene extends Phaser.Scene {
     const p = this.player;
     const r = this.playerRadius();
     this.pushOutOfObstacles(p, r);
+    this.terrain.pushOut(p, r);
 
     if (!p.crouch && p.roll <= 0) {
       for (const beam of this.beams) this.pushOutOfBeam(p, r, beam);
@@ -1083,7 +1396,19 @@ export class GameScene extends Phaser.Scene {
     p.squash *= Math.max(0, 1 - dt * 10);
 
     const moving = Math.hypot(p.vx, p.vy) > 30 && p.roll <= 0;
-    const bob = moving ? Math.abs(Math.sin(p.walk)) * 3 : 0;
+    const slope = this.terrain.slopeAt(p.x, p.y);
+    // На подъёме покачивание привязано к шагам по высоте: ступени лестницы или шаги по осыпи, со звуком.
+    const stepLen = slope === 'gully' ? C.GULLY_STEP : C.STAIR_STEP;
+    const hop = p.jump > 0 ? Math.sin((1 - p.jump / C.JUMP_TIME) * Math.PI) * 22 : 0;
+    const bob = hop + (!moving ? 0 : slope ? Math.abs(Math.sin((p.y / stepLen) * Math.PI)) * 5 : Math.abs(Math.sin(p.walk)) * 3);
+    const stepIndex = Math.floor(p.y / stepLen);
+    if (slope && moving && stepIndex !== this.lastStair) {
+      sfx.step();
+      // По осыпи из-под ног сыплется каменная крошка.
+      if (slope === 'gully') this.dust.explode(3, p.x, p.y + 6);
+    }
+    this.lastStair = stepIndex;
+    this.syncClimbPose();
     const sx = 1 + p.crouchK * 0.14 - p.squash * 0.5;
     const sy = 1 - p.crouchK * 0.3 + p.squash;
 
@@ -1125,7 +1450,7 @@ export class GameScene extends Phaser.Scene {
     const sin = Math.sin(p.bowAngle);
     const bx = p.x + cos * dist;
     const by = p.y - C.BOW_CHEST_HEIGHT + p.crouchK * 8 + sin * dist;
-    const visible = p.roll <= 0;
+    const visible = p.roll <= 0 && !p.onWall;
     p.bow
       .setVisible(visible)
       .setPosition(bx, by)
@@ -1141,6 +1466,22 @@ export class GameScene extends Phaser.Scene {
       .setRotation(p.bowAngle)
       .setAlpha(Math.min(1, (p.bowDraw - 0.25) * 3))
       .setDepth(C.DEPTH.world + p.y + 2);
+  }
+
+  /** На стене — поза лазания со спины: руки перехватываются по мере подъёма, тень остаётся у подножия. */
+  private syncClimbPose(): void {
+    const p = this.player;
+    if (p.onWall) {
+      p.sprite.setTexture(Math.floor(p.walk / 2.2) % 2 === 0 ? 'climbA' : 'climbB');
+      p.sprite.setFlipX(false);
+      p.shadow.setVisible(false);
+      this.climbPose = true;
+      return;
+    }
+    if (!this.climbPose) return;
+    this.climbPose = false;
+    p.sprite.setTexture('player');
+    p.shadow.setVisible(true);
   }
 
   /** Куда смотрит лук между выстрелами: на ближайшего врага, иначе — по ходу движения. */
@@ -1188,6 +1529,7 @@ export class GameScene extends Phaser.Scene {
     this.hurtFlash = 0.85;
     this.hitstop = Math.max(this.hitstop, 0.06);
     if (dmg > 0) this.popText(p.x, p.y - 44, `-${dmg}`, '#ff4f5f', 22);
+    if (dmg > 0) this.breakCombo();
     if (this.run.hp <= 0 && !this.trySecondWind()) this.die();
   }
 
@@ -1220,6 +1562,11 @@ export class GameScene extends Phaser.Scene {
   private updateShooting(dt: number): void {
     const p = this.player;
     p.fireCooldown -= dt;
+    // На стене руки заняты.
+    if (p.onWall) {
+      p.burstLeft = 0;
+      return;
+    }
 
     if (p.burstLeft > 0) {
       p.burstTimer -= dt;
@@ -1283,7 +1630,8 @@ export class GameScene extends Phaser.Scene {
     for (const e of this.enemies) {
       if (e.dead || !e.awake || isHidden(e) || exclude.includes(e)) continue;
       const d = Math.hypot(e.x - x, e.y - y);
-      if (d < bestD) {
+      // За скалой цель не видна — автоприцел её не выбирает.
+      if (d < bestD && !this.terrain.lineBlocked(x, y, e.x, e.y)) {
         bestD = d;
         best = e;
       }
@@ -1357,7 +1705,7 @@ export class GameScene extends Phaser.Scene {
       if (offscreen) a.life = 0;
       if (a.life <= 0) continue;
 
-      if (this.obstacles.some((o) => Math.hypot(o.x - a.x, o.y - a.y) < o.r)) {
+      if (this.obstacles.some((o) => Math.hypot(o.x - a.x, o.y - a.y) < o.r) || this.terrain.blocksShot(a.x, a.y)) {
         a.stuck = 0.6;
         a.shadow.setVisible(false);
         this.sparks.particleTint = 0xfff0c0;
@@ -1368,7 +1716,7 @@ export class GameScene extends Phaser.Scene {
       for (const e of this.enemies) {
         if (e.dead || a.hits.includes(e) || isHidden(e) || (e.kind === 'boss' && !e.awake)) continue;
         if (Math.hypot(e.x - a.x, e.y - a.y) > e.radius + C.ARROW_RADIUS) continue;
-        if (isShielded(e) || (e.kind === 'dummy' && this.tutorial && !this.tutorial.canHitDummy(a.mouse))) {
+        if (isShielded(e) || bossDeflects(e, a.x - a.vx * 0.02, a.y - a.vy * 0.02) || (e.kind === 'dummy' && this.tutorial && !this.tutorial.canHitDummy(a.mouse))) {
           this.deflectArrow(a, e);
           break;
         }
@@ -1439,35 +1787,111 @@ export class GameScene extends Phaser.Scene {
     if (this.has('lightning')) this.updateLightning(dt);
   }
 
-  /** Стрелы-спутники: кружат вокруг героя, ранят врагов и сбивают вражеские снаряды. */
+  /**
+   * Стрелы-ласточки: сами носятся от врага к врагу с инерцией (виражи, петли),
+   * ранят всех, через кого пролетают, и сбивают вражеские снаряды. Без врагов — возвращаются на орбиту.
+   */
   private updateOrbit(dt: number): void {
     const p = this.player;
     const n = this.run.orbit;
-    while (p.orbitSprites.length < n) p.orbitSprites.push(this.add.image(p.x, p.y, 'arrow').setOrigin(0.5));
+    while (p.swallows.length < n) {
+      p.swallows.push({
+        x: p.x, y: p.y, vx: 0, vy: 0, target: null, last: null, docked: true,
+        sprite: this.add.image(p.x, p.y, 'arrow').setOrigin(0.5),
+      });
+    }
     if (n === 0) return;
-
     p.orbitAngle += C.ORBIT_SPEED * dt;
-    p.orbitSprites.forEach((sprite, i) => {
+    p.swallows.forEach((s, i) => {
       const a = p.orbitAngle + (i / n) * Math.PI * 2;
-      const x = p.x + Math.cos(a) * C.ORBIT_RADIUS;
-      const y = p.y + Math.sin(a) * C.ORBIT_RADIUS * 0.75;
-      sprite.setPosition(x, y - ARROW_HEIGHT).setRotation(a + Math.PI / 2).setDepth(C.DEPTH.world + y);
-
-      for (const e of this.enemies) {
-        if (e.dead || !e.awake || isHidden(e) || isShielded(e)) continue;
-        if (Math.hypot(e.x - x, e.y - y) > e.radius + 8) continue;
-        if (this.levelTime - (this.orbitHitAt.get(e) ?? -99) < C.ORBIT_HIT_COOLDOWN) continue;
-        this.orbitHitAt.set(e, this.levelTime);
-        this.hitEnemy(e, C.ORBIT_DAMAGE * this.run.damageMul, Math.cos(a), Math.sin(a));
-      }
-      for (const s of this.shots) {
-        if (s.high || s.life <= 0 || Math.hypot(s.x - x, s.y - y) > 16) continue;
-        s.life = 0;
-        this.run.stats.dodges += 1;
-        this.sparks.particleTint = 0xffe07f;
-        this.sparks.explode(4, s.x, s.y - 8);
-      }
+      const slotX = p.x + Math.cos(a) * C.ORBIT_RADIUS;
+      const slotY = p.y + Math.sin(a) * C.ORBIT_RADIUS * 0.75;
+      this.steerSwallow(s, slotX, slotY, dt);
+      this.swallowHits(s);
+      const angle = s.docked ? a + Math.PI / 2 : Math.atan2(s.vy, s.vx);
+      s.sprite.setPosition(s.x, s.y - ARROW_HEIGHT).setRotation(angle).setDepth(C.DEPTH.world + s.y);
+      if (!s.docked && this.game.loop.frame % 2 === 0) this.arrowTrail.emitParticleAt(s.x, s.y - ARROW_HEIGHT, 1);
     });
+  }
+
+  /** Цель ласточки: ближайший к ней враг рядом с героем, по возможности не тот, кого она только что ударила. */
+  private pickSwallowTarget(s: Swallow): Enemy | null {
+    const p = this.player;
+    let best: Enemy | null = null;
+    let bestD = Infinity;
+    for (const e of this.enemies) {
+      if (e.dead || !e.awake || isHidden(e) || isShielded(e)) continue;
+      if (Math.hypot(e.x - p.x, e.y - p.y) > C.SWALLOW_HUNT_RANGE) continue;
+      const d = Math.hypot(e.x - s.x, e.y - s.y) + (e === s.last ? 400 : 0);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private steerSwallow(s: Swallow, slotX: number, slotY: number, dt: number): void {
+    const p = this.player;
+    const t = s.target;
+    const lost = !t || t.dead || isHidden(t) || Math.hypot(t.x - p.x, t.y - p.y) > C.SWALLOW_HUNT_RANGE * 1.3;
+    if (lost) s.target = this.pickSwallowTarget(s);
+
+    if (s.target) {
+      s.docked = false;
+      // Поворот с ограниченным ускорением, а не прямой полёт: на скорости ласточка
+      // проскакивает цель и закладывает вираж, но всегда к ней сходится (не кружит вечно).
+      const dx = s.target.x - s.x;
+      const dy = s.target.y - s.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const steerX = (dx / d) * C.SWALLOW_MAX_SPEED - s.vx;
+      const steerY = (dy / d) * C.SWALLOW_MAX_SPEED - s.vy;
+      const steer = Math.hypot(steerX, steerY) || 1;
+      const k = Math.min(1, (C.SWALLOW_ACCEL * dt) / steer);
+      s.vx += steerX * k;
+      s.vy += steerY * k;
+    } else if (s.docked) {
+      s.vx = (slotX - s.x) / Math.max(dt, 1e-3);
+      s.vy = (slotY - s.y) / Math.max(dt, 1e-3);
+      s.x = slotX;
+      s.y = slotY;
+      return;
+    } else {
+      // Возврат на орбиту пружиной: подлетает, чуть проскакивает и садится.
+      s.vx += ((slotX - s.x) * C.SWALLOW_RETURN_K - s.vx * C.SWALLOW_RETURN_DAMP) * dt;
+      s.vy += ((slotY - s.y) * C.SWALLOW_RETURN_K - s.vy * C.SWALLOW_RETURN_DAMP) * dt;
+      if (Math.hypot(slotX - s.x, slotY - s.y) < 14 && Math.hypot(s.vx - p.vx, s.vy - p.vy) < 220) s.docked = true;
+    }
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+  }
+
+  private swallowHits(s: Swallow): void {
+    for (const e of this.enemies) {
+      if (e.dead || !e.awake || isHidden(e) || isShielded(e)) continue;
+      if (Math.hypot(e.x - s.x, e.y - s.y) > e.radius + 8) continue;
+      if (this.levelTime - (this.orbitHitAt.get(e) ?? -99) < C.ORBIT_HIT_COOLDOWN) continue;
+      this.orbitHitAt.set(e, this.levelTime);
+      const speed = Math.hypot(s.vx, s.vy) || 1;
+      this.hitEnemy(e, C.ORBIT_DAMAGE * this.run.damageMul, s.vx / speed, s.vy / speed);
+      if (e === s.target) {
+        // Ударила цель — летит к следующей, а лёгкий боковой толчок даёт пируэт.
+        s.last = e;
+        s.target = null;
+        const side = Math.random() < 0.5 ? 1 : -1;
+        const nx = -s.vy / speed;
+        const ny = s.vx / speed;
+        s.vx += nx * side * 260;
+        s.vy += ny * side * 260;
+      }
+    }
+    for (const shot of this.shots) {
+      if (shot.high || shot.life <= 0 || Math.hypot(shot.x - s.x, shot.y - s.y) > 16) continue;
+      shot.life = 0;
+      this.run.stats.dodges += 1;
+      this.sparks.particleTint = 0xffe07f;
+      this.sparks.explode(4, shot.x, shot.y - 8);
+    }
   }
 
   private shieldCooldown(): number {
@@ -1559,7 +1983,8 @@ export class GameScene extends Phaser.Scene {
     for (const e of this.enemies) {
       if (e.dead) continue;
       if (!e.awake) {
-        if (e.kind !== 'boss' && this.levelTime > C.START_GRACE && e.y > cam.scrollY + C.WAKE_INSET && e.y < cam.scrollY + this.worldViewH()) this.wake(e);
+        if (e.kind !== 'boss' && this.levelTime > C.START_GRACE && e.y > cam.scrollY + C.WAKE_INSET && e.y < cam.scrollY + this.worldViewH()
+          && this.enemySees(e)) this.wake(e);
         // Спящий враг за экраном: просто прячем, без анимации.
         if (!e.awake && !this.isOnScreen(e.y)) {
           e.sprite.setVisible(false);
@@ -1577,20 +2002,24 @@ export class GameScene extends Phaser.Scene {
 
       e.bumped = false;
       const power = this.strengthOf(e);
-      this.shooter = e;
-      thinkEnemy(e, this.world, dt * mul);
-      this.shooter = null;
-      e.x += (e.vx * mul * power + e.kx) * dt;
-      e.y += (e.vy * mul * power + e.ky) * dt;
+      if (this.enemySees(e)) {
+        this.shooter = e;
+        thinkEnemy(e, this.world, dt * mul);
+        this.shooter = null;
+      } else {
+        // Героя за скалой не видно — враг стоит и ждёт, не стреляет.
+        e.vx = 0;
+        e.vy = 0;
+      }
+      this.moveEnemy(e, (e.vx * mul * power + e.kx) * dt, (e.vy * mul * power + e.ky) * dt);
       const damp = Math.max(0, 1 - dt * 10);
       e.kx *= damp;
       e.ky *= damp;
-      this.collideEnemy(e);
 
       if (e.kind === 'sniper' && e.state === 'aim') this.drawAimLine(e);
 
       const reach = e.radius + pr - 4;
-      const canBite = e.damage > 0 && e.hop < 8 && !isHidden(e);
+      const canBite = e.damage > 0 && e.hop < 8 && !isHidden(e) && !isBossStunned(e);
       if (canBite && Math.abs(e.x - p.x) < reach && Math.abs(e.y - p.y) < reach && Math.hypot(e.x - p.x, e.y - p.y) < reach) {
         this.applyThorns(e);
         this.hurtPlayer(e.damage * power, e.x, e.y);
@@ -1600,6 +2029,27 @@ export class GameScene extends Phaser.Scene {
 
     this.separateEnemies();
     this.enemies = this.enemies.filter((e) => !e.dead);
+  }
+
+  /** Видит ли враг героя (скалы закрывают обзор). Проверка раз в 0.25 с — она не бесплатная. */
+  private enemySees(e: Enemy): boolean {
+    if (e.kind === 'boss') return true;
+    const cached = this.sightCache.get(e);
+    if (cached && this.levelTime - cached.at < 0.25) return cached.sees;
+    const p = this.player;
+    const sees = !this.terrain.lineBlocked(e.x, e.y, p.x, p.y);
+    this.sightCache.set(e, { at: this.levelTime, sees });
+    return sees;
+  }
+
+  /** Двигает врага мелкими шагами: быстрый враг не проскочит тонкую стену за один кадр. */
+  private moveEnemy(e: Enemy, dx: number, dy: number): void {
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 10));
+    for (let i = 0; i < steps; i++) {
+      e.x += dx / steps;
+      e.y += dy / steps;
+      this.collideEnemy(e);
+    }
   }
 
   /** Красный лазер снайпера: тонкий, пока целится, и толстый перед выстрелом. */
@@ -1636,6 +2086,9 @@ export class GameScene extends Phaser.Scene {
 
   private collideEnemy(e: Enemy): void {
     if (!e.flying && this.pushOutOfObstacles(e, e.radius * 0.8)) e.bumped = true;
+    if (!e.flying && this.terrain.pushOut(e, e.radius * 0.8, true)) e.bumped = true;
+    // Брёвна задерживают наземных врагов так же, как героя (летающие — над ними).
+    if (!e.flying && e.kind !== 'boss') for (const beam of this.beams) this.pushOutOfBeam(e, e.radius * 0.7, beam);
     const minX = this.layout.minX + e.radius * 0.5;
     const maxX = this.layout.maxX - e.radius * 0.5;
     if (e.x < minX || e.x > maxX) {
@@ -1691,15 +2144,22 @@ export class GameScene extends Phaser.Scene {
       .setScale(s * (1 + e.squash * 0.6 - idle), s * (1 - e.squash + idle))
       .setDepth(C.DEPTH.world + e.y);
     if (e.flying) e.sprite.setRotation(Math.sin(e.wobble * 12) * 0.12);
+    else if (e.kind === 'boss') e.sprite.setRotation(0);
 
     if (e.kind === 'mole') this.syncMole(e, dt);
     if (isShielded(e)) e.sprite.setScale(s * 1.1, s * 0.7);
+    if (isBossStunned(e)) this.syncStunnedBoss(e);
+    if (e.kind === 'boss') {
+      this.syncBurrow(e);
+      this.drawBossFx(e);
+    }
 
     // Замах перед атакой — мигание красным, чтобы успеть увернуться.
     const windup = e.state === 'windup' && Math.floor(this.time.now / 90) % 2 === 0;
     if (isHidden(e)) e.sprite.setTint(toColor(this.plan.biome.groundDark)).setTintMode(Phaser.TintModes.MULTIPLY);
     else if (isShielded(e)) e.sprite.setTint(0x9a9aa8).setTintMode(Phaser.TintModes.MULTIPLY);
     else if (e.flash > 0) e.sprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+    else if (isBossStunned(e)) e.sprite.setTint(0xfff0b0).setTintMode(Phaser.TintModes.MULTIPLY);
     else if (windup) e.sprite.setTint(0xff5a4a).setTintMode(Phaser.TintModes.FILL);
     else if (e.slow > 0) e.sprite.setTint(0x9fe0ff).setTintMode(Phaser.TintModes.MULTIPLY);
     else if (e.poison > 0) e.sprite.setTint(0xa8ff8a).setTintMode(Phaser.TintModes.MULTIPLY);
@@ -1714,6 +2174,80 @@ export class GameScene extends Phaser.Scene {
     const visible = this.isOnScreen(e.y);
     e.sprite.setVisible(visible);
     if (e.kind !== 'mole' || !visible) e.shadow.setVisible(visible);
+  }
+
+  /** Оглушённый босс покачивается, над головой кружат искры. */
+  private syncStunnedBoss(e: Enemy): void {
+    const t = this.time.now / 1000;
+    e.sprite.setRotation(Math.sin(t * 7) * 0.1);
+    if (Math.random() < 0.25) {
+      const a = t * 6 + Math.random();
+      this.sparks.particleTint = 0xffe066;
+      this.sparks.emitParticleAt(e.x + Math.cos(a) * e.radius * 0.7, e.y - e.radius * 1.6 + Math.sin(a) * 8, 1);
+    }
+  }
+
+  /** Зарывшийся босс — большой холмик песка, за ним пыль. */
+  private syncBurrow(e: Enemy): void {
+    const hidden = isHidden(e);
+    const key = hidden ? 'mound' : biomeKey(this.plan.biome, 'boss');
+    if (e.sprite.texture.key !== key) {
+      e.sprite.setTexture(key).setOrigin(0.5, hidden ? 0.6 : 0.75);
+      this.puff(e.x, e.y, toColor(this.plan.biome.groundLight), 12);
+    }
+    if (!hidden) return;
+    e.sprite.setScale(2.6 + Math.sin(this.time.now / 60) * 0.1, 2.4);
+    e.shadow.setVisible(false);
+    if (Math.random() < 0.5) this.dust.emitParticleAt(e.x + Phaser.Math.Between(-30, 30), e.y, 1);
+  }
+
+  /** Панцирь краба — дуга с той стороны, откуда стрелы отскакивают. Перевёрнутый краб — вверх ногами. */
+  private drawBossFx(e: Enemy): void {
+    const g = this.bossFx;
+    const b = e.boss;
+    if (!g || !b) return;
+    g.clear();
+    if (e.dead) return;
+    if (b.id === 'tropics') {
+      this.drawVines(g, e);
+      return;
+    }
+    if (b.id !== 'shore') return;
+    e.sprite.setFlipY(b.flipped);
+    if (b.stun > 0) return;
+    g.setDepth(C.DEPTH.world + e.y + 1);
+    const r = e.radius + 10;
+    const cy = e.y - e.radius * 0.45;
+    g.lineStyle(9, toColor(this.plan.biome.boss.colorDark), 0.85);
+    g.beginPath();
+    g.arc(e.x, cy, r, b.facing - TUNING.bosses.crab.shellArc, b.facing + TUNING.bosses.crab.shellArc);
+    g.strokePath();
+    g.lineStyle(3, 0xfff0d0, 0.6);
+    g.beginPath();
+    g.arc(e.x, cy, r + 4, b.facing - TUNING.bosses.crab.shellArc * 0.8, b.facing + TUNING.bosses.crab.shellArc * 0.8);
+    g.strokePath();
+  }
+
+  /** Лозы от бутонов к росянке: по ним видно, кого сбивать первым. */
+  private drawVines(g: Phaser.GameObjects.Graphics, boss: Enemy): void {
+    const t = this.time.now / 1000;
+    g.setDepth(C.DEPTH.shadow + 0.5);
+    for (const bud of this.enemies) {
+      if (bud.dead || bud.kind !== 'bud') continue;
+      const pulse = 0.45 + Math.sin(t * 5 + bud.x) * 0.25;
+      g.lineStyle(5, 0x2f7d3a, 0.7);
+      g.lineBetween(bud.x, bud.y, boss.x, boss.y);
+      g.lineStyle(2, 0x7fff9f, pulse);
+      g.lineBetween(bud.x, bud.y, boss.x, boss.y);
+    }
+  }
+
+  private onBossStunned(e: Enemy, reason: StunReason): void {
+    const text = { flip: 'Перевернулся!', wall: 'Оглушён!', rest: 'Выдохся!', buds: 'Бутоны сбиты!', pillar: 'Лёд вдребезги!', stuck: 'Застрял!' }[reason];
+    this.popText(e.x, e.y - e.radius * 1.9, text, '#ffe066', 26);
+    sfx.stun();
+    this.sparks.particleTint = 0xffe066;
+    this.sparks.explode(16, e.x, e.y - e.radius);
   }
 
   /** Под землёй крот — бегущий холмик земли; наверху — сам крот. */
@@ -1733,7 +2267,8 @@ export class GameScene extends Phaser.Scene {
     if (!e.awake && e.kind !== 'boss') this.wake(e);
     const isPoison = source === 'poison';
     const crit = source === 'arrow' && Math.random() < this.run.critChance;
-    const dmg = Math.max(1, Math.round((damage * (crit ? 2 : 1)) / this.strengthOf(e)));
+    const bossMul = bossDamageMul(e);
+    const dmg = Math.max(1, Math.round((damage * (crit ? 2 : 1) * bossMul) / this.strengthOf(e)));
     e.hp -= dmg;
     this.run.stats.damageDealt += dmg;
     if (crit) this.run.stats.crits += 1;
@@ -1745,8 +2280,10 @@ export class GameScene extends Phaser.Scene {
     }
     if (!isPoison && this.has('poison')) e.poison = C.POISON_TIME;
 
-    const color = isPoison ? '#a8ff8a' : crit ? '#ffd23f' : '#ffffff';
-    this.popText(e.x + Phaser.Math.Between(-10, 10), e.y - 40 - e.hop, `${dmg}`, color, isPoison ? 14 : crit ? 24 : 18);
+    // По боссу в обороне цифры серые и мелкие, по оглушённому — оранжевые и крупные.
+    const color = isPoison ? '#a8ff8a' : crit ? '#ffd23f' : bossMul > 1 ? '#ff9a3f' : bossMul < 1 ? '#b8b8c4' : '#ffffff';
+    const size = isPoison ? 14 : crit || bossMul > 1 ? 24 : bossMul < 1 ? 15 : 18;
+    this.popText(e.x + Phaser.Math.Between(-10, 10), e.y - 40 - e.hop, `${dmg}`, color, size);
     if (!isPoison) {
       sfx.hit();
       this.sparks.particleTint = 0xffffff;
@@ -1784,8 +2321,9 @@ export class GameScene extends Phaser.Scene {
     });
     e.shadow.destroy();
 
+    const xpMul = e.kind === 'dummy' ? 1 : this.registerKill(e);
     const orbCount = Math.min(14, Math.ceil(e.xp / 2));
-    for (let i = 0; i < orbCount; i++) this.spawnOrb(e.x, e.y, e.xp / orbCount);
+    for (let i = 0; i < orbCount; i++) this.spawnOrb(e.x, e.y, (e.xp * xpMul) / orbCount);
 
     sfx.kill();
 
@@ -1807,6 +2345,182 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (e.kind === 'boss') this.onBossDefeated(e);
+    // Последний бутон сбит — росянка беззащитна.
+    if (e.kind === 'bud' && this.boss && !this.boss.dead && !this.enemies.some((o) => !o.dead && o.kind === 'bud')) {
+      stunBoss(this.boss, this.world, TUNING.bosses.sundew.budsStun, 'buds');
+    }
+  }
+
+  // ===========================================================================
+  // Музыка: интенсивность по тому, что происходит
+  // ===========================================================================
+
+  private updateMusic(): void {
+    const p = this.player;
+    const near = this.enemies.filter((e) => !e.dead && e.awake && e.kind !== 'boss'
+      && Math.abs(e.y - p.y) < 480 && Math.hypot(e.x - p.x, e.y - p.y) < 480).length;
+    let intensity = this.plan.isTutorial ? 0 : 1;
+    if (near >= 1) intensity = 2;
+    if (near >= 4 || this.comboTier() >= 2) intensity = 3;
+    // Погоня: предупреждение и волна — громче, чем бой.
+    if (this.chase?.phase === 1) intensity = Math.max(intensity, 2);
+    if (this.chase?.phase === 2 || this.lava) intensity = 3;
+    const boss = !!(this.boss && this.arenaLocked && !this.boss.dead);
+    music.set({
+      biome: this.plan.biomeIndex,
+      intensity,
+      boss,
+      enraged: boss && !!this.boss?.boss?.phase2,
+      sparkle: this.comboTier() >= 2,
+      ducked: this.mode !== 'play' && this.mode !== 'exit',
+    });
+  }
+
+  // ===========================================================================
+  // Счёт и серия убийств
+  // ===========================================================================
+
+  private comboTier(count = this.combo): number {
+    let tier = 0;
+    C.COMBO_TIERS.forEach((t, i) => { if (count >= t.at) tier = i; });
+    return tier;
+  }
+
+  private comboMul(): number {
+    return C.COMBO_TIERS[this.comboTier()].mul;
+  }
+
+  /** Убийство продлевает серию и приносит очки × множитель. Возвращает множитель опыта. */
+  private registerKill(e: Enemy): number {
+    const before = this.comboTier();
+    this.combo += 1;
+    this.comboTimer = C.COMBO_WINDOW;
+    this.run.stats.bestCombo = Math.max(this.run.stats.bestCombo, this.combo);
+    const tier = this.comboTier();
+    const mul = this.comboMul();
+    if (tier > before) {
+      sfx.comboUp(tier);
+      this.popText(this.player.x, this.player.y - 70, `×${mul}!`, tier >= 3 ? '#ff6a5a' : '#ffd23f', 26 + tier * 3);
+    }
+    this.addScore(e.xp * C.SCORE_PER_XP * mul);
+    return 1 + (mul - 1) * C.COMBO_XP_SHARE;
+  }
+
+  private breakCombo(): void {
+    if (this.combo >= C.COMBO_TIERS[1].at) {
+      sfx.comboBreak();
+      this.popText(this.player.x, this.player.y - 70, 'серия прервана', '#c8b8c8', 16);
+    }
+    this.combo = 0;
+    this.comboTimer = 0;
+  }
+
+  private addScore(points: number): void {
+    this.run.score += Math.round(points);
+    this.hud.pulseScore();
+  }
+
+  /** Бонус у флага: за прохождение, без урона и за скорость — молча, только счёт в углу вспыхивает. */
+  private levelBonus(): void {
+    if (this.plan.isTutorial) return;
+    const noHit = this.run.stats.damageTaken === this.levelStartDamage;
+    const par = (this.plan.length / C.PLAYER_BASE_SPEED) * C.PAR_TIME_MUL;
+    const fast = this.plan.isBoss ? 0 : Math.max(0, Math.round(par - this.levelTime)) * C.SCORE_PER_SECOND;
+    const total = C.SCORE_LEVEL + (noHit ? C.SCORE_NO_HIT : 0) + fast;
+    this.addScore(total);
+  }
+
+  // ===========================================================================
+  // Погоня: стихия поднимается снизу волнами
+  // ===========================================================================
+
+  private startChase(): void {
+    const progress = (this.plan.level - 1) / (C.LEVELS_PER_SEASON - 1);
+    this.chase = new Chase(this, this.plan.biome.id, progress, this.plan.length + 120);
+  }
+
+  private updateChase(dt: number): void {
+    const chase = this.chase;
+    if (!chase) return;
+    const cam = this.cameras.main;
+    const camBottom = cam.scrollY + this.worldViewH();
+    const event = chase.update(dt, camBottom, C.EXIT_Y + C.SAFE_EXIT);
+    if (event === 'surge') this.splashChase(chase, 24);
+    if (event === 'calm') this.onWaveEnd(chase);
+    if (chase.phase === 2 && Math.random() < dt * 25) this.splashChase(chase, 1);
+    if (chase.phase === 2 && Math.random() < dt * chase.profile.debris) this.throwDebris(chase);
+
+    const p = this.player;
+    if (p.y > chase.surfaceAt(p.x) - 4) {
+      // Перекат сквозь кромку — честный уход от удара, серия не сбрасывается.
+      if (p.roll <= 0) chase.touched = true;
+      this.hurtPlayer(Math.round(this.run.maxHp * TUNING.chase.hit), p.x, p.y + 60);
+    }
+    this.drownInChase(chase);
+    chase.draw(camBottom);
+  }
+
+  /** Ком (снег, камень, лава) вылетает из кромки вперёд — уворачиваться прямо на бегу. */
+  private throwDebris(chase: Chase): void {
+    const cam = this.cameras.main;
+    const x = Phaser.Math.Clamp(this.player.x + Phaser.Math.Between(-260, 260), cam.scrollX + 40, cam.scrollX + this.worldViewW() - 40);
+    // Если стихия ещё под экраном — ком вылетает из-за нижнего края.
+    const y = Math.min(chase.surfaceAt(x) - 10, cam.scrollY + this.worldViewH() + 30);
+    this.fireShot(x, y, -Math.PI / 2 + Phaser.Math.FloatBetween(-0.35, 0.35), Phaser.Math.Between(240, 320), false);
+    this.chunks.particleTint = chase.edgeColor;
+    this.chunks.explode(5, x, y);
+  }
+
+  /** Брызги по кромке стихии в пределах экрана. */
+  private splashChase(chase: Chase, count: number): void {
+    const cam = this.cameras.main;
+    this.chunks.particleTint = chase.edgeColor;
+    for (let i = 0; i < count; i++) {
+      const x = cam.scrollX + Math.random() * this.worldViewW();
+      this.chunks.emitParticleAt(x, chase.surfaceAt(x) - 6, 1);
+    }
+  }
+
+  /** Волна закончилась: если не задела — награда, растущая с серией чистых волн. */
+  private onWaveEnd(chase: Chase): void {
+    const p = this.player;
+    if (chase.streak === 0) {
+      this.popText(p.x, p.y - 60, 'Задело волной · серия сброшена', '#ffb0a0', 16);
+      return;
+    }
+    const xp = this.run.xpNeeded * TUNING.chase.rewardFraction * chase.streak;
+    const count = 4 + chase.streak * 2;
+    for (let i = 0; i < count; i++) this.spawnOrb(p.x, p.y - 30, xp / count);
+    sfx.waveClear(chase.streak);
+    this.addScore(C.SCORE_WAVE * chase.streak);
+    this.sparks.particleTint = chase.edgeColor;
+    this.sparks.explode(10 + chase.streak * 4, p.x, p.y - 20);
+    const title = chase.streak >= C.CHASE_MAX_STREAK ? 'Неуловимый!' : 'Волна позади!';
+    this.popText(p.x, p.y - 64, `${title} ×${chase.streak}`, '#9cffd6', 22);
+  }
+
+  /** Стихия глотает наземных врагов и опыт, до которого не успели добежать. */
+  private drownInChase(chase: Chase): void {
+    for (const e of this.enemies) {
+      if (!e.dead && !e.flying && e.kind !== 'boss' && e.y > chase.y + 24) this.drownEnemy(e, chase);
+    }
+    for (const o of this.orbs) {
+      if (o.value > 0 && o.y > chase.y + 12) {
+        o.value = 0;
+        o.sprite.destroy();
+        o.shadow.destroy();
+      }
+    }
+  }
+
+  /** Враг уходит под стихию: без опыта и без зачёта в убийства. */
+  private drownEnemy(e: Enemy, chase: Chase): void {
+    e.dead = true;
+    this.chunks.particleTint = chase.edgeColor;
+    this.chunks.explode(6, e.x, e.y - 8);
+    const sprite = e.sprite;
+    this.tweens.add({ targets: sprite, y: sprite.y + 14, scaleY: e.baseScale * 0.3, alpha: 0, duration: 260, onComplete: () => sprite.destroy() });
+    e.shadow.destroy();
   }
 
   // ===========================================================================
@@ -1842,7 +2556,7 @@ export class GameScene extends Phaser.Scene {
       s.y += s.vy * dt;
       s.life -= dt;
       if (s.y > cam.scrollY + this.worldViewH() + 60 || s.y < cam.scrollY - 200 || s.x < 0 || s.x > C.GAME_WIDTH) s.life = 0;
-      if (!s.high && this.obstacles.some((o) => Math.hypot(o.x - s.x, o.y - s.y) < o.r)) {
+      if (!s.high && (this.obstacles.some((o) => Math.hypot(o.x - s.x, o.y - s.y) < o.r) || this.terrain.blocksShot(s.x, s.y))) {
         s.life = 0;
         this.dust.explode(3, s.x, s.y);
       }
@@ -1934,12 +2648,15 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  private updateOrbs(dt: number, magnetAll = false): void {
+  /** pull — с какого расстояния опыт летит к герою (по умолчанию обычный радиус × магнит). */
+  private updateOrbs(dt: number, pull = C.XP_MAGNET_RADIUS * this.run.magnetMul): void {
     const p = this.player;
     this.pickupStreakTimer -= dt;
     if (this.pickupStreakTimer <= 0) this.pickupStreak = 0;
 
     for (const o of this.orbs) {
+      // Опыт, который уже проглотила стихия погони.
+      if (o.value <= 0) continue;
       o.age += dt;
       o.vz -= ORB_GRAVITY * dt;
       o.z += o.vz * dt;
@@ -1951,7 +2668,7 @@ export class GameScene extends Phaser.Scene {
       const dx = p.x - o.x;
       const dy = p.y - o.y;
       const d = Math.hypot(dx, dy);
-      if (o.age > 0.35 && (magnetAll || d < C.XP_MAGNET_RADIUS * this.run.magnetMul)) {
+      if (o.age > 0.35 && d < pull) {
         const pull = 340 + o.age * 300;
         o.vx += ((dx / d) * pull - o.vx) * Math.min(1, dt * 8);
         o.vy += ((dy / d) * pull - o.vy) * Math.min(1, dt * 8);
@@ -2017,10 +2734,11 @@ export class GameScene extends Phaser.Scene {
   private runChoices(onDone: () => void): void {
     if (this.pendingAbility) {
       this.pendingAbility = false;
-      const options = rollChoices(ABILITIES, this.run);
+      const options = rollChoices(ABILITIES, this.run, this.bossBonus ? TUNING.bosses.bonusChoices : 3);
       if (options.length > 0) {
         this.mode = 'choice';
-        showChoice(this, 'Награда за босса — новая абилка', options, (c) => {
+        const title = this.bossBonus ? `${this.bossBonus} Абилка на выбор из ${TUNING.bosses.bonusChoices}` : 'Награда за босса — новая абилка';
+        showChoice(this, title, options, (c) => {
           c.apply(this.run);
           this.runChoices(onDone);
         });
@@ -2064,10 +2782,15 @@ export class GameScene extends Phaser.Scene {
     this.time.delayedCall(1300, () => {
       boss.awake = true;
       this.bossStartTime = this.levelTime;
+      this.bossStartDamage = this.run.stats.damageTaken;
     });
   }
 
   private onBossDefeated(boss: Enemy): void {
+    this.bossFx?.clear();
+    this.addScore(C.SCORE_BOSS * this.comboMul());
+    this.lava?.destroy();
+    this.lava = null;
     this.run.stats.bosses += 1;
     this.run.stats.bossTimes.push(Math.round(this.levelTime - this.bossStartTime));
     this.hitstop = C.HITSTOP_BOSS_KILL;
@@ -2103,9 +2826,18 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.pendingAbility = true;
+    this.bossBonus = this.masteryBonus();
+    if (this.bossBonus) this.popText(boss.x, boss.y - 120, this.bossBonus, '#ffd23f', 30);
     this.time.delayedCall(1400, () => {
       if (this.mode === 'play') this.runChoices(() => this.resumePlay());
     });
+  }
+
+  /** Без урона или быстро — за это абилка выбирается из 4. */
+  private masteryBonus(): string | null {
+    if (this.run.stats.damageTaken === this.bossStartDamage) return 'Без единой царапины!';
+    if (this.levelTime - this.bossStartTime < TUNING.bosses.fastWinTime) return 'Молниеносно!';
+    return null;
   }
 
   private checkExit(): void {
@@ -2114,6 +2846,8 @@ export class GameScene extends Phaser.Scene {
     this.exitStarted = true;
     this.mode = 'exit';
     this.exitTimer = 0;
+    this.chase?.hideHud();
+    this.levelBonus();
     sfx.gateOpen();
     const colors = [0xff5a4a, 0xffd23f, 0x3fe0a8, 0x7fb8ff, 0xff7fbf];
     colors.forEach((c, i) => {
@@ -2134,7 +2868,9 @@ export class GameScene extends Phaser.Scene {
     p.crouch = false;
     p.roll = 0;
     this.updateArrows(dt);
-    this.updateOrbs(dt, true);
+    // После босса собираем всю добычу арены; на обычном уровне — только то, что рядом с флагом.
+    const bossLoot = !!this.boss?.dead;
+    this.updateOrbs(dt, bossLoot ? Infinity : C.XP_EXIT_PULL_RADIUS * this.run.magnetMul);
     this.syncPlayer(dt);
 
     if (this.exitTimer < EXIT_DURATION) return;
@@ -2149,6 +2885,8 @@ export class GameScene extends Phaser.Scene {
     else run.stats.climb = this.totalClimb();
     run.level += 1;
     run.hp = Math.min(run.maxHp, run.hp + run.maxHp * 0.1);
+    // Победа над боссом — чекпоинт: после смерти вернёмся к началу следующего биома с этим билдом.
+    if (this.plan.isBoss) setCheckpoint(run);
     saveRun(run);
     const cam = this.cameras.main;
     cam.fadeOut(450, 20, 10, 30);
@@ -2159,7 +2897,13 @@ export class GameScene extends Phaser.Scene {
   private die(): void {
     this.mode = 'dead';
     const p = this.player;
-    clearRun();
+    this.chase?.hideHud();
+    const record = submitScore(this.run.score);
+    const scoreLine = record ? `Счёт ${Math.round(this.run.score)} — новый рекорд!` : `Счёт ${Math.round(this.run.score)} · рекорд ${loadBestScore()}`;
+    // Есть чекпоинт — сразу сохраняем забег с него: даже если закрыть игру, "Продолжить" начнёт оттуда.
+    const respawn = respawnFromCheckpoint(this.run);
+    if (respawn) saveRun(respawn);
+    else clearRun();
     sfx.death();
     this.cameras.main.shake(400, 0.02);
     this.hurtFlash = 1;
@@ -2171,11 +2915,22 @@ export class GameScene extends Phaser.Scene {
 
     this.time.delayedCall(900, () => {
       const season = getSeason(this.run.season);
+      const where = `${this.plan.biome.name} · уровень ${this.run.level}/${C.LEVELS_PER_SEASON}`;
+      const fresh = () => {
+        clearRun();
+        this.scene.restart({ run: newRun(this.run.season) });
+      };
+      if (!respawn) {
+        this.showPanel('Экспедиция окончена', `${where}\n${scoreLine}`, 'Заново', fresh);
+        return;
+      }
+      const from = planLevel(respawn.season, respawn.level, respawn.seed);
       this.showPanel(
-        'Экспедиция окончена',
-        `${this.plan.biome.name} · уровень ${this.run.level}/${C.LEVELS_PER_SEASON}\nСезон «${season.name}» · врагов повержено: ${this.run.kills}`,
-        'Заново',
-        () => this.scene.restart({ run: newRun(this.run.season) }),
+        'Ты пал',
+        `${where} · ${scoreLine}\nЧекпоинт: ${from.biome.name}, уровень ${respawn.level} — тот же билд, полное здоровье`,
+        'С чекпоинта',
+        () => this.scene.restart({ run: respawn }),
+        { label: 'N — новый забег', key: 'KeyN', onAction: fresh },
       );
     });
   }
@@ -2196,6 +2951,7 @@ export class GameScene extends Phaser.Scene {
   private startEnding(): void {
     this.mode = 'ending';
     this.climbing = false;
+    submitScore(this.run.score);
     clearRun();
     sfx.victory();
     const p = this.player;
@@ -2220,7 +2976,7 @@ export class GameScene extends Phaser.Scene {
   private stepEnding(dt: number): void {
     const p = this.player;
     this.updateArrows(dt);
-    this.updateOrbs(dt, true);
+    this.updateOrbs(dt, Infinity);
     this.updateHeli(dt);
     if (this.climbing) return;
     if (this.endTarget) {
@@ -2285,7 +3041,7 @@ export class GameScene extends Phaser.Scene {
     this.climbing = true;
     p.bow.setVisible(false);
     p.nocked.setVisible(false);
-    p.orbitSprites.forEach((s) => s.setVisible(false));
+    p.swallows.forEach((s) => s.sprite.setVisible(false));
     p.shieldRing.setVisible(false);
     p.sprite.setRotation(0).setScale(1).setDepth(C.DEPTH.overlay - 7.5);
     this.tweens.add({ targets: p.shadow, alpha: 0, duration: 800 });
@@ -2351,85 +3107,214 @@ export class GameScene extends Phaser.Scene {
     this.time.paused = true;
     this.tweens.pauseAll();
     sfx.pause();
+    this.drawPause();
+  }
 
-    const cx = viewWidth(this) / 2;
-    const style = { fontFamily: C.FONT, fontStyle: 'bold', stroke: '#1a1020', align: 'center' };
-    const parts: Phaser.GameObjects.GameObject[] = [];
-    const fixed = <O extends Phaser.GameObjects.GameObject & { setScrollFactor(x: number): O; setDepth(d: number): O }>(o: O): O => {
-      parts.push(o.setScrollFactor(0).setDepth(C.DEPTH.modal + 1));
-      return o;
-    };
-
-    fixed(this.add.rectangle(cx, viewHeight(this) / 2, viewWidth(this), viewHeight(this), 0x140a20, 0.9));
-    fixed(this.add.text(cx, 92, 'Пауза', { ...style, fontSize: '48px', color: '#fff3c4', strokeThickness: 8 }).setOrigin(0.5));
-    fixed(this.add.text(cx, 150, `${this.plan.biome.name} · уровень ${this.run.level}/${C.LEVELS_PER_SEASON}`, {
-      ...style, fontSize: '20px', color: '#ffd8a0', strokeThickness: 4,
-    }).setOrigin(0.5));
-    fixed(this.add.text(cx, 200, this.buildSummary(), {
-      ...style, fontSize: '16px', color: '#e8dccc', strokeThickness: 3, lineSpacing: 6, wordWrap: { width: 700 },
-    }).setOrigin(0.5, 0));
-
-    this.pauseButton(fixed, 360, 'Продолжить', true, () => this.closePause());
-    this.pauseButton(fixed, 422, 'Начать уровень заново', false, () => this.leavePause(() => {
+  private drawPause(): void {
+    this.pauseParts?.forEach((part) => part.destroy());
+    const w = viewWidth(this);
+    const h = viewHeight(this);
+    const dim = this.add.rectangle(w / 2, h / 2, w, h, 0x081d2b, 0.88);
+    const hero = this.heroCard();
+    const menu = this.add.container();
+    const title = this.add.text(0, 0, 'Пауза', {
+      fontFamily: C.FONT, fontStyle: 'bold', fontSize: '46px', color: '#fff3d4', stroke: '#102533', strokeThickness: 6,
+    }).setOrigin(0.5);
+    const menuW = 412;
+    menu.add(this.pauseButton(0, 29, menuW, 'Продолжить', true, () => this.closePause()));
+    menu.add(this.pauseButton(-88, 103, 236, 'Уровень заново', false, () => this.leavePause(() => {
       this.scene.restart({ run: loadRun() ?? newRun(this.run.season) });
-    }));
-    this.pauseButton(fixed, 484, 'Главное меню', false, () => this.leavePause(() => this.scene.start('MenuScene')));
+    })));
+    menu.add(this.pauseButton(124, 103, 164, 'В меню', false, () => this.leavePause(() => this.scene.start('MenuScene'))));
     if (this.touch) {
-      this.pauseButton(fixed, 546, 'Настроить управление', false, () => openTouchEditor(this, () => this.touch?.reloadLayout()));
+      menu.add(this.pauseButton(0, 177, menuW, 'Настроить управление', false, () => openTouchEditor(this, () => this.touch?.reloadLayout())));
     }
+    const controls = this.controlsCard().setOrigin(0.5, 0).setY(this.touch ? 229 : 155);
+    controls.setScale(menuW / controls.width);
+    menu.add(controls);
 
-    const controls = this.touch
-      ? 'Джойстик — идти   ·   стрельба автоматическая   ·   Рывок и Присед — кнопки'
-      : [
-        'WASD — идти   ·   Пробел / ЛКМ — стрелять   ·   Shift — перекат',
-        'Ctrl / C / ПКМ — присесть   ·   Esc — продолжить',
-      ].join('\n');
-    fixed(this.add.text(cx, viewHeight(this) - (this.touch ? 36 : 62), controls, {
-      ...style, fontSize: '15px', color: '#b8a8b8', strokeThickness: 3,
-    }).setOrigin(0.5));
-    this.pauseParts = parts;
+    // Общий заголовок над двумя колонками. На телефоне в портретной ориентации они идут друг под другом.
+    const stacked = h > w;
+    const gap = 30;
+    const headerH = 76;
+    const heroScale = 0.92;
+    const menuH = controls.y + controls.displayHeight;
+    if (stacked) {
+      const height = headerH + hero.height * heroScale + gap + menuH;
+      const scale = Math.min(1.65, (h - 48) / height);
+      const top = (h - height * scale) / 2;
+      title.setScale(scale).setPosition(w / 2, top + 27 * scale);
+      hero.setScale(scale * heroScale).setPosition(w / 2, top + headerH * scale);
+      menu.setScale(scale).setPosition(w / 2, hero.y + hero.displayHeight + gap * scale);
+    } else {
+      const bodyH = Math.min(h - headerH - 40, Math.max(hero.height, menuH), menuH * 1.15);
+      const scale = Math.min(1, (w - gap - 40) / (bodyH * (hero.width / hero.height + menuW / menuH)));
+      const height = bodyH * scale;
+      const top = (h + headerH - height) / 2;
+      title.setPosition(w / 2, top - 49);
+      hero.setScale(height * heroScale / hero.height);
+      menu.setScale(height / menuH);
+      hero.setPosition((w - gap - menuW * menu.scaleX) / 2, top + (height - hero.displayHeight) / 2);
+      menu.setPosition((w + gap + hero.displayWidth) / 2, top);
+    }
+    this.pauseParts = [dim, menu, hero, title].map((part) => part.setScrollFactor(0).setDepth(C.DEPTH.modal + 1));
+  }
+
+  /** Статичная памятка рисуется один раз для текущего способа ввода. */
+  private controlsCard(): Img {
+    const key = this.touch ? 'controls-touch' : 'controls-keys';
+    makeTexture(this, key, 392, 284, (ctx) => {
+      const rows = [
+        { action: 'Движение', keys: ['WASD', 'Стрелки'], touch: 'Джойстик', color: '#147f78',
+          icon: 'M0 -13V13M-13 0H13M-5 -8L0 -13L5 -8M-5 8L0 13L5 8M-8 -5L-13 0L-8 5M8 -5L13 0L8 5' },
+        { action: 'Стрельба', keys: ['ЛКМ', 'Пробел'], touch: 'Автоматически', color: '#c45e27',
+          icon: 'M-6 -14Q11 0 -6 14L-13 0ZM-13 0H14M8 -5L14 0L8 5' },
+        { action: 'Перекат', keys: ['Shift'], touch: 'Нажми «Рывок»', color: '#306fa8',
+          icon: 'M11 -4A12 12 0 1 0 11 5M11 -12V-3H2M-3 -4L2 0L-3 4' },
+        { action: 'Присед', keys: ['Ctrl', 'C', 'ПКМ'], touch: 'Держи «Присед»', color: '#8054a1',
+          icon: 'M-11 13H11M-8 8L3 4L-6 0L-1 -5L7 0H12M6 -9A3 3 0 1 1 6 -9.1Z' },
+        { action: 'Пауза', keys: ['Esc', 'P'], touch: 'II', color: '#2a5365',
+          icon: 'M-7 -9H-4V9H-7ZM4 -9H7V9H4Z' },
+      ];
+      const box = (x: number, y: number, w: number, h: number, r: number, fill: string) => {
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+        ctx.fill();
+      };
+      box(0, 0, 392, 284, 20, '#102c39');
+      ctx.strokeStyle = '#49717a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(1, 1, 390, 282, 19);
+      ctx.stroke();
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+      ctx.font = `bold 20px ${C.FONT}`;
+      ctx.fillStyle = '#ffce60';
+      ctx.fillText('Управление', 196, 29);
+      for (const x of [22, 286]) box(x, 28, 84, 2, 1, '#49717a');
+      ctx.lineCap = ctx.lineJoin = 'round';
+      rows.forEach((row, i) => {
+        const y = 72 + i * 46;
+        if (i) box(20, y - 23, 352, 1, 0, '#2b4a57');
+        box(18, y - 17, 34, 34, 17, row.color);
+        ctx.save();
+        ctx.translate(35, y);
+        ctx.scale(0.78, 0.78);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#fffbea';
+        ctx.stroke(new Path2D(row.icon));
+        ctx.restore();
+        ctx.textAlign = 'left';
+        ctx.font = `bold 17px ${C.FONT}`;
+        ctx.fillStyle = '#fff3d9';
+        ctx.fillText(row.action, 65, y + 1);
+
+        ctx.textAlign = 'center';
+        ctx.font = `bold 16px ${C.FONT}`;
+        let right = 374;
+        const labels = this.touch ? [row.touch] : row.keys;
+        for (let j = labels.length - 1; j >= 0; j--) {
+          const label = labels[j];
+          const width = Math.max(34, Math.ceil(ctx.measureText(label).width) + 18);
+          box(right - width, y - 13, width, 30, 7, '#78969a');
+          box(right - width, y - 14, width, 28, 7, '#e0edeb');
+          ctx.fillStyle = '#163747';
+          ctx.fillText(label, right - width / 2, y);
+          right -= width + 8;
+        }
+      });
+    });
+    return this.add.image(0, 0, key);
   }
 
   /** Сводка прокачки героя для экрана паузы. */
-  private buildSummary(): string {
+  private heroCard(): Phaser.GameObjects.Container {
     const r = this.run;
-    const pct = (v: number) => `+${Math.round((v - 1) * 100)}%`;
-    const bow = [
-      `стрел подряд: ${r.burst}`,
-      r.spread ? 'веер \\|/' : '',
-      r.ring ? 'кольцо' : '',
-      r.damageMul > 1 ? `урон ${pct(r.damageMul)}` : '',
-      r.fireRateMul > 1 ? `скорострельность ${pct(r.fireRateMul)}` : '',
-    ].filter(Boolean).join(' · ');
-    const body = `здоровье ${Math.ceil(r.hp)}/${r.maxHp} · выносливость ${r.maxStamina}`
-      + (r.speedMul > 1 ? ` · скорость ${pct(r.speedMul)}` : '');
-    const armor = [
-      r.orbit > 0 ? `орбита ×${r.orbit}` : '',
-      r.shield > 0 ? `щит ур. ${r.shield}` : '',
-      r.thorns > 0 ? `шипы ур. ${r.thorns}` : '',
-      r.critChance > 0 ? `крит ${Math.round(r.critChance * 100)}%` : '',
-      r.regen > 0 ? `реген ${r.regen} HP/с` : '',
-      r.magnetMul > 1 ? 'магнит' : '',
-    ].filter(Boolean).join(' · ');
-    const abilities = r.abilities.map((id) => ABILITIES.find((a) => a.id === id)?.title ?? id).join(', ') || 'пока нет';
-    return `Лук: ${bow}\nГерой: ${body}\nБроня: ${armor || 'пока нет'}\nАбилки: ${abilities}\nВрагов повержено: ${r.kills}`;
+    const panel = this.add.graphics();
+    const card = this.add.container(0, 0, [panel]);
+    const text = (x: number, y: number, value: string, size: number, color: string) => {
+      const label = this.add.text(x, y, value, {
+        fontFamily: C.FONT, fontStyle: 'bold', fontSize: `${size}px`, color,
+      }).setOrigin(0, 0.5);
+      card.add(label);
+      return label;
+    };
+
+    const bonus = (mul: number) => `+${Math.round((mul - 1) * 100)}%`;
+    const damage = Math.round(C.ARROW_DAMAGE * r.damageMul);
+    const stats = [
+      ['Выстрелов в очереди', String(r.burst)],
+      ['Урон стрелы', r.damageMul > 1 ? `${damage} (${bonus(r.damageMul)})` : String(damage)],
+      ['Скорострельность', r.fireRateMul > 1 ? bonus(r.fireRateMul) : 'Обычная'],
+      ['Шанс критического удара', `${Math.round(r.critChance * 100)}%`],
+      ['Скорость бега', r.speedMul > 1 ? bonus(r.speedMul) : 'Обычная'],
+      ['Врагов повержено', String(r.kills)],
+    ];
+    // В паузе показываем все выбранные награды, включая повторные усиления.
+    const counts = new Map<string, number>();
+    for (const id of [...r.abilities, ...r.upgrades]) counts.set(id, (counts.get(id) ?? 0) + 1);
+    const rewards = [...ABILITIES, ...UPGRADES].filter((item) => counts.has(item.id));
+    const rows = Math.max(1, Math.ceil(rewards.length / 2));
+    const statH = rows > 9 ? 27 : 33;
+    const rewardH = rows > 9 ? 32 : 35;
+    const y = 126 + stats.length * statH;
+    const height = y + 65 + rows * rewardH;
+    panel.fillStyle(0x081d2b).fillRoundedRect(-222, 6, 444, height, 22);
+    panel.fillStyle(0xfff3d9).fillRoundedRect(-222, 0, 444, height, 22);
+    panel.fillStyle(0x194456).fillRoundedRect(-222, 0, 444, 116, { tl: 22, tr: 22, bl: 0, br: 0 });
+    panel.lineStyle(3, 0xffce60).strokeRoundedRect(-222, 0, 444, height, 22);
+    stats.forEach(([label, value], i) => {
+      const rowTop = 126 + i * statH;
+      if (i) panel.fillStyle(0xe4d8bc).fillRect(-201, rowTop, 402, 1);
+      text(-201, rowTop + statH / 2, label, 17, '#315566');
+      text(201, rowTop + statH / 2, value, 18, '#102c39').setOrigin(1, 0.5);
+    });
+    panel.fillStyle(0xf4e4c2).fillRect(-220, y + 7, 440, 36);
+    text(-201, y + 25, 'Способности и усиления', 17, '#194456');
+    if (!rewards.length) text(-201, y + 68, 'Собирай опыт для первого усиления', 16, '#526973');
+    rewards.forEach((item, i) => {
+      const x = -204 + (i % 2) * 211;
+      const cy = y + 68 + Math.floor(i / 2) * rewardH;
+      const count = counts.get(item.id) ?? 1;
+      card.add(this.add.image(x + 15, cy, abilityIcon(this, item)).setDisplaySize(30, 30));
+      const name = text(x + 36, cy, item.title, 15, '#163747');
+      const maxWidth = count > 1 ? 128 : 164;
+      if (name.width > maxWidth) name.setFontSize(14).setLineSpacing(-2).setWordWrapWidth(maxWidth);
+      if (count > 1) text(x + 196, cy, `×${count}`, 15, '#15675e').setOrigin(1, 0.5);
+    });
+
+    card.add(this.add.image(-178, 61, 'player').setScale(1.55));
+    text(-135, 26, 'Герой', 22, '#fff3d9');
+    const level = this.plan.isTutorial ? 'Обучение' : `${this.plan.biome.name}  ${r.level}/${C.LEVELS_PER_SEASON}`;
+    const location = text(201, 26, level, 16, '#ffce60').setOrigin(1, 0.5);
+    location.setScale(Math.min(1, 250 / location.width));
+    const meter = (label: string, cy: number, current: number, max: number, color: number) => {
+      text(-135, cy, label, 14, '#fff3d9');
+      text(201, cy, `${Math.ceil(current)}/${max}`, 14, '#fff3d9').setOrigin(1, 0.5);
+      panel.fillStyle(0x0b2433).fillRoundedRect(-8, cy - 6, 134, 12, 6);
+      const width = 134 * Phaser.Math.Clamp(current / max, 0, 1);
+      if (width > 0) panel.fillStyle(color).fillRoundedRect(-8, cy - 6, width, 12, Math.min(6, width / 2));
+    };
+    meter('Здоровье', 61, r.hp, r.maxHp, 0xff6573);
+    meter('Выносливость', 89, this.player.stamina, r.maxStamina, 0xffce60);
+    return card.setSize(444, height);
   }
 
-  private pauseButton(
-    fixed: <O extends Phaser.GameObjects.Text>(o: O) => O,
-    y: number,
-    label: string,
-    primary: boolean,
-    onClick: () => void,
-  ): void {
-    const button = fixed(this.add.text(viewWidth(this) / 2, y, label, {
-      fontFamily: C.FONT, fontStyle: 'bold', fontSize: '24px', color: '#1a1020',
-      backgroundColor: primary ? '#ffd23f' : '#f3ead6', padding: { x: 24, y: 10 },
-    }).setOrigin(0.5));
+  private pauseButton(x: number, y: number, width: number, label: string, primary: boolean, onClick: () => void): Phaser.GameObjects.Container {
+    const plate = this.add.graphics();
+    const left = -width / 2;
+    plate.fillStyle(primary ? 0xd78033 : 0x102535).fillRoundedRect(left, -29, width, 62, 15);
+    plate.fillStyle(primary ? 0xffce60 : 0x285365).fillRoundedRect(left, -29, width, 57, 15);
+    plate.lineStyle(2, primary ? 0xffedac : 0x679092).strokeRoundedRect(left + 1, -28, width - 2, 55, 14);
+    const text = this.add.text(0, -1, label, {
+      fontFamily: C.FONT, fontStyle: 'bold', fontSize: primary ? '25px' : '21px', color: primary ? '#342733' : '#fff3d4',
+    }).setOrigin(0.5);
     // Твины на паузе остановлены, поэтому наведение — мгновенное.
-    button.setInteractive({ useHandCursor: true })
-      .on('pointerover', () => { button.setScale(1.06); sfx.select(); })
-      .on('pointerout', () => button.setScale(1))
+    return this.add.container(x, y, [plate, text]).setScrollFactor(0).setSize(width, 60).setInteractive({ useHandCursor: true })
+      .on('pointerover', () => { plate.setScale(1.03); sfx.select(); })
+      .on('pointerout', () => plate.setScale(1))
       .on('pointerdown', onClick);
   }
 
@@ -2503,7 +3388,9 @@ export class GameScene extends Phaser.Scene {
   private showBanner(title?: string, subtitle?: string): void {
     const plan = this.plan;
     const main = title ?? (plan.isTutorial ? 'Обучение' : plan.biome.name);
-    const sub = subtitle ?? (plan.isTutorial ? 'Перед восхождением' : plan.isBoss ? `Уровень ${plan.level} · логово босса` : `Уровень ${plan.level} из ${C.LEVELS_PER_SEASON}`);
+    const sub = subtitle ?? (plan.isTutorial ? 'Перед восхождением'
+      : plan.isBoss ? `Уровень ${plan.level} · логово босса`
+      : `Уровень ${plan.level} из ${C.LEVELS_PER_SEASON}`);
     const style = { fontFamily: C.FONT, fontStyle: 'bold', stroke: '#1a1020' };
     const big = this.add.text(viewWidth(this) / 2, 190, main, { ...style, fontSize: '54px', color: '#fff6dc', strokeThickness: 8 })
       .setOrigin(0.5).setScrollFactor(0).setDepth(C.DEPTH.hud + 5).setAlpha(0).setScale(1.4);
@@ -2517,7 +3404,11 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  private showPanel(title: string, body: string, action: string, onAction: () => void): void {
+  /** Панель поверх игры. alt — второе, неприметное действие (своя клавиша и кнопка под основной). */
+  private showPanel(
+    title: string, body: string, action: string, onAction: () => void,
+    alt?: { label: string; key: string; onAction: () => void },
+  ): void {
     const cx = viewWidth(this) / 2;
     const cy = viewHeight(this) / 2;
     const style = { fontFamily: C.FONT, fontStyle: 'bold', stroke: '#1a1020', align: 'center' };
@@ -2532,22 +3423,29 @@ export class GameScene extends Phaser.Scene {
 
     this.tweens.add({ targets: dim, alpha: 1, duration: 300 });
     this.tweens.add({ targets: head, scale: 1, duration: 500, ease: 'Back.Out' });
-    this.tweens.add({ targets: [text, button], alpha: 1, duration: 300, delay: 300 });
+    const altButton = alt ? this.add.text(cx, cy + 160, alt.label, {
+      ...style, fontSize: '18px', color: '#e8dccc', strokeThickness: 4,
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(C.DEPTH.modal + 1).setAlpha(0) : null;
+
+    this.tweens.add({ targets: [text, button, ...(altButton ? [altButton] : [])], alpha: 1, duration: 300, delay: 300 });
     this.tweens.add({ targets: button, scale: 1.06, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.InOut', delay: 600 });
 
     let used = false;
-    const go = () => {
+    const run = (action: () => void) => {
       if (used) return;
       used = true;
       this.input.keyboard?.off('keydown', onKey);
       sfx.pick();
-      onAction();
+      action();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (!event.repeat && ['Space', 'Enter', 'KeyR'].includes(event.code)) go();
+      if (event.repeat) return;
+      if (alt && event.code === alt.key) run(alt.onAction);
+      else if (['Space', 'Enter', 'KeyR'].includes(event.code)) run(onAction);
     };
     this.time.delayedCall(900, () => {
-      button.setInteractive({ useHandCursor: true }).on('pointerdown', go);
+      button.setInteractive({ useHandCursor: true }).on('pointerdown', () => run(onAction));
+      if (alt) altButton?.setInteractive({ useHandCursor: true }).on('pointerdown', () => run(alt.onAction));
       this.input.keyboard?.on('keydown', onKey);
     });
   }

@@ -78,15 +78,15 @@ export class Tutorial {
     this.steps = touch ? TOUCH_STEPS : DESKTOP_STEPS;
     const scene = host.scene;
     this.label = scene.add.text(TUTORIAL_TASK_X, TUTORIAL_TASK_Y, 'ЗАДАНИЕ', {
-      fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#ffd23f', stroke: '#1a1020', strokeThickness: 4,
+      fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#112d3a', backgroundColor: '#ffcf60', padding: { x: 10, y: 2 },
     }).setScrollFactor(0).setDepth(DEPTH.hud + 3);
-    this.prompt = scene.add.text(TUTORIAL_TASK_X, TUTORIAL_TASK_Y + 18, '', {
+    this.prompt = scene.add.text(TUTORIAL_TASK_X, TUTORIAL_TASK_Y + 21, '', {
       fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#fff6dc',
-      stroke: '#1a1020', strokeThickness: 5, backgroundColor: '#1a1020aa', padding: { x: 10, y: 6 },
+      backgroundColor: '#102c39ed', padding: { x: 12, y: 9 },
       wordWrap: { width: TUTORIAL_TASK_WIDTH },
     }).setScrollFactor(0).setDepth(DEPTH.hud + 3);
     this.hint = scene.add.text(0, 0, touch ? 'Пропустить обучение »' : 'Enter — пропустить обучение', {
-      fontFamily: FONT, fontSize: touch ? '18px' : '15px', fontStyle: 'bold', color: '#d8c8b8', stroke: '#1a1020', strokeThickness: 4,
+      fontFamily: FONT, fontSize: touch ? '18px' : '15px', fontStyle: 'bold', color: '#fff3d4', stroke: '#102c39', strokeThickness: 4,
     }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH.hud + 3).setAlpha(0.8);
     // Без клавиатуры пропуск — нажатием на подсказку.
     if (touch) this.hint.setPadding(12, 8, 12, 8).setInteractive().on('pointerdown', () => host.skip());

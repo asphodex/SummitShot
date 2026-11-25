@@ -3,21 +3,33 @@ import type { Temperature } from './daycycle';
 import {
   BOSS_EVERY,
   BOSS_LEVEL_LENGTH,
+  CHASE_SLOT,
   LEVEL_MAX_LENGTH,
   LEVEL_MIN_LENGTH,
   LEVELS_PER_SEASON,
   TUTORIAL_LENGTH,
 } from './constants';
 import { ALL_ENEMY_KINDS, ENEMY_CLASSES, ENEMY_DEFS } from './enemies';
+import { TUNING } from './tuning';
 
 export type EnemyKind =
   | 'crab' | 'gnat' | 'spitter' | 'bat' | 'turret' | 'charger' | 'bomber'
   | 'shooter' | 'blob' | 'turtle' | 'healer' | 'sniper' | 'mole'
   /** Учебная мишень — только на уровне 0. */
-  | 'dummy';
+  | 'dummy'
+  /** Бутон Хищной росянки — появляется только на её арене. */
+  | 'bud'
+  /** Яйцо Скорпиона-матриарха — вылупляется, если не разбить вовремя. */
+  | 'egg';
 export type AmbientKind = 'motes' | 'leaves' | 'snow' | 'dust' | 'embers';
 export type TreeShape = 'palm' | 'bush' | 'pine' | 'cactus' | 'spire';
-export type BossPattern = 'burst' | 'fan' | 'spiral' | 'charge' | 'summon' | 'sweep' | 'meteor';
+export type BossPattern = 'burst' | 'fan' | 'spiral' | 'charge' | 'summon' | 'sweep' | 'meteor'
+  /** Росянка выращивает бутоны, которые её лечат. */
+  | 'bloom'
+  /** Скорпион зарывается и выныривает под героем. */
+  | 'burrow'
+  /** Скорпион откладывает яйца. */
+  | 'eggs';
 
 /** Палитра и содержимое одного биома. Цвета — CSS-строки для canvas. */
 export interface Biome {
@@ -76,7 +88,7 @@ const ISLAND: Season = {
       treeShape: 'bush', pool: '#3aa6a0', poolLight: '#7fdcc4', poolHurts: false,
       accent: '#ff5fa2', fog: '#c8f0b0', ambient: 'leaves',
       enemies: ['bat', 'turtle'],
-      boss: { name: 'Хищная росянка', color: '#e0457b', colorDark: '#8a1f4f', patterns: ['spiral', 'fan', 'sweep', 'summon'], temp: 'warm' },
+      boss: { name: 'Хищная росянка', color: '#e0457b', colorDark: '#8a1f4f', patterns: ['spiral', 'fan', 'sweep', 'bloom'], temp: 'warm' },
     },
     {
       id: 'alpine', name: 'Альпы',
@@ -98,7 +110,7 @@ const ISLAND: Season = {
       treeShape: 'cactus', pool: '#d9b06a', poolLight: '#f0d59a', poolHurts: false,
       accent: '#ffd25f', fog: '#ffe2bf', ambient: 'dust',
       enemies: ['shooter', 'bomber'],
-      boss: { name: 'Скорпион-матриарх', color: '#3a3248', colorDark: '#1c1726', patterns: ['fan', 'sweep', 'summon', 'charge'], temp: 'warm' },
+      boss: { name: 'Скорпион-матриарх', color: '#3a3248', colorDark: '#1c1726', patterns: ['fan', 'burrow', 'sweep', 'eggs', 'charge'], temp: 'warm' },
     },
     {
       id: 'caldera', name: 'Кальдера',
@@ -178,6 +190,8 @@ export interface LevelPlan {
   layoutStyle: LayoutStyle;
   /** Уровень 0 — обучение. */
   isTutorial: boolean;
+  /** Уровень-погоня: снизу поднимается стихия (см. chase.ts). */
+  isChase: boolean;
   /** true — враги стоят группами, false — россыпью. */
   packs: boolean;
   /** Множитель силы врагов: растёт по ходу сезона и с каждым сезоном. */
@@ -188,6 +202,10 @@ export interface LevelPlan {
 
 export function isBossLevel(level: number): boolean {
   return level > 0 && level % BOSS_EVERY === 0;
+}
+
+export function isChaseLevel(level: number): boolean {
+  return level > 0 && !isBossLevel(level) && (level - 1) % BOSS_EVERY === CHASE_SLOT;
 }
 
 /** Номер биома для уровня (уровень 0 — обучение — проходит в первом биоме). */
@@ -204,14 +222,19 @@ export function planLevel(season: number, level: number, seed: string): LevelPla
   const progress = Math.max(0, (level - 1) / (LEVELS_PER_SEASON - 1));
   const isBoss = isBossLevel(level);
   const isTutorial = level === 0;
+  const isChase = isChaseLevel(level);
 
   const baseLength = Phaser.Math.Linear(LEVEL_MIN_LENGTH, LEVEL_MAX_LENGTH * 0.85, progress);
-  const length = isTutorial ? TUTORIAL_LENGTH : isBoss
+  const normalLength = isTutorial ? TUTORIAL_LENGTH : isBoss
     ? BOSS_LEVEL_LENGTH
     : Phaser.Math.Clamp(Math.round(baseLength + rng.between(-450, 600)), LEVEL_MIN_LENGTH, LEVEL_MAX_LENGTH);
+  const length = isChase ? Math.round(normalLength * TUNING.chase.lengthMul) : normalLength;
 
   const perThousand = 3.4 + progress * 2.6;
-  const enemyCount = isTutorial ? 0 : isBoss ? 4 : Math.round((length / 1000) * perThousand) + rng.between(0, 2);
+  // rng трогаем в том же порядке, что и раньше, — раскладки старых уровней не меняются.
+  const baseCount = isTutorial || isBoss ? 0 : Math.round((length / 1000) * perThousand) + rng.between(0, 2);
+  const enemyCount = isTutorial ? 0 : isBoss ? 4 : isChase ? Math.round(baseCount * TUNING.chase.enemyMul) : baseCount;
+  const style = isBoss || isTutorial ? 'open' : layoutStyleFor(season, level, seed);
 
   return {
     season,
@@ -222,8 +245,10 @@ export function planLevel(season: number, level: number, seed: string): LevelPla
     length,
     enemyCount,
     enemyKinds: enemyMixFor(season, level, seed),
-    layoutStyle: isBoss || isTutorial ? 'open' : layoutStyleFor(season, level, seed),
+    // В погоне без болот: лужи замедляют, и убежать от волны было бы почти нельзя.
+    layoutStyle: isChase && style === 'wetlands' ? 'groves' : style,
     isTutorial,
+    isChase,
     packs: rng.frac() < 0.5,
     difficulty: 1 + progress * 2 + season * 0.9,
     obstacleDensity: 7 + progress * 5,
@@ -240,7 +265,7 @@ function rngFor(seed: string, season: number, level: number, salt: string): Phas
 }
 
 /**
- * Микс врагов уровня: 1–2 биомных врага (они меняются каждые 7 уровней вместе с биомом)
+ * Микс врагов уровня: 1–2 биомных врага (они меняются каждые BOSS_EVERY уровней вместе с биомом)
  * + 0–2 общих, уже открытых к этому уровню. Предпочитаем классы, которых в миксе ещё нет.
  */
 function rollMix(rng: Phaser.Math.RandomDataGenerator, biome: Biome, level: number): EnemyKind[] {

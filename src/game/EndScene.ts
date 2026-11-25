@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { abilityIcon } from './abilityIcons';
 import { DEPTH, FONT, GAME_HEIGHT, GAME_TITLE, GAME_WIDTH, LEVELS_PER_SEASON } from './constants';
 
 import type { EnemyKind } from './season';
@@ -11,7 +12,7 @@ import { setupView, viewHeight, viewWidth } from './view';
 const ENEMY_NAMES: Record<EnemyKind, string> = {
   crab: 'Краб', spitter: 'Плевун', bat: 'Летучая мышь', turtle: 'Черепаха', charger: 'Горный козёл',
   mole: 'Крот', shooter: 'Скорпион', bomber: 'Жук-бомба', blob: 'Лава-слизень', turret: 'Тотем',
-  gnat: 'Мошкара', healer: 'Шаман', sniper: 'Снайпер', dummy: 'Мишень',
+  gnat: 'Мошкара', healer: 'Шаман', sniper: 'Снайпер', dummy: 'Мишень', bud: 'Бутон росянки', egg: 'Яйцо скорпиона',
 };
 
 const TABS = ['Итоги', 'Враги', 'Билд'];
@@ -195,11 +196,11 @@ export class EndScene extends Phaser.Scene {
       ['Урон нанесён', formatNumber(s.damageDealt)],
       ['Урон получен', formatNumber(s.damageTaken)],
       ['Точность', `${accuracy}%`],
-      ['Выпущено стрел', formatNumber(s.arrows)],
-      ['Критов', `${s.crits}`],
+      ['Счёт', formatNumber(this.run.score ?? 0)],
+      ['Лучшая серия', `${s.bestCombo ?? 0}`],
       ['Перекатов', `${s.rolls}`],
       ['Уклонений', `${s.dodges}`],
-      ['Кристаллов опыта', `${s.orbs}`],
+      ['Возвращений на чекпоинт', `${s.deaths ?? 0}`],
     ];
     const cols = 5;
     const w = PANEL_W / cols;
@@ -252,7 +253,9 @@ export class EndScene extends Phaser.Scene {
       if (!n) continue;
       const x = viewWidth(this) / 2 - PANEL_W / 2 + 30 + (i % 2) * 190;
       const y = PANEL_TOP + 52 + Math.floor(i / 2) * 32;
-      this.text(x, y, `${u.icon} ${u.title}${n > 1 ? ` ×${n}` : ''}`, 15, `#${u.color.toString(16).padStart(6, '0')}`);
+      this.keep(this.add.image(x + 13, y + 10, abilityIcon(this, u)).setDisplaySize(26, 26).setDepth(DEPTH.hud));
+      const name = this.text(x + 29, y, `${u.title}${n > 1 ? ` ×${n}` : ''}`, 15, `#${u.color.toString(16).padStart(6, '0')}`);
+      name.setScale(Math.min(1, 158 / name.width));
       i++;
     }
 
@@ -261,9 +264,11 @@ export class EndScene extends Phaser.Scene {
     this.run.abilities.forEach((id, j) => {
       const a = ABILITIES.find((x) => x.id === id);
       if (!a) return;
-      const y = PANEL_TOP + 52 + j * 52;
-      this.text(ax, y, `${a.icon} ${a.title}`, 16, `#${a.color.toString(16).padStart(6, '0')}`);
-      this.text(ax + 22, y + 22, a.desc, 13, '#c8b8c8');
+      const y = PANEL_TOP + 50 + j * 69;
+      this.keep(this.add.image(ax + 23, y + 26, abilityIcon(this, a)).setDisplaySize(46, 46).setDepth(DEPTH.hud));
+      this.text(ax + 52, y, a.title, 16, `#${a.color.toString(16).padStart(6, '0')}`);
+      this.text(ax + 52, y + 22, `${a.trigger} — ${a.desc.charAt(0).toLowerCase()}${a.desc.slice(1)}`, 13, '#e8dccc')
+        .setWordWrapWidth(310);
     });
   }
 
@@ -272,7 +277,7 @@ export class EndScene extends Phaser.Scene {
   private summaryText(): string {
     const s = this.run.stats;
     return `Я покорил вершину в ${GAME_TITLE}! ${LEVELS_PER_SEASON} уровней за ${formatTime(s.time)}, `
-      + `врагов повержено: ${this.run.kills}, уклонений: ${s.dodges}.`;
+      + `врагов повержено: ${this.run.kills}, счёт: ${Math.round(this.run.score ?? 0)}.`;
   }
 
   /** Скриншот без кнопок: системное "Поделиться", а если его нет — скачивание PNG. */

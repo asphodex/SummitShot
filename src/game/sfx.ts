@@ -64,6 +64,11 @@ class Sfx {
     src.stop(t + duration + 0.02);
   }
 
+  /** Аудио для музыки (music.ts): контекст и буфер шума. null — звук ещё не разрешён браузером. */
+  audio(): { ctx: AudioContext; noise: AudioBuffer } | null {
+    return this.ctx && this.noiseBuffer ? { ctx: this.ctx, noise: this.noiseBuffer } : null;
+  }
+
   private jitter(): number {
     return 0.92 + Math.random() * 0.16;
   }
@@ -84,8 +89,8 @@ class Sfx {
   shoot(): void {
     if (this.throttled('shoot', 40)) return;
     const j = this.jitter();
-    this.tone('triangle', 620 * j, 180 * j, 0.09, 0.25);
-    this.noise(0.06, 0.12, 3000, 1200);
+    this.tone('triangle', 475 * j, 155 * j, 0.08, 0.16);
+    this.noise(0.055, 0.09, 2400, 980);
   }
 
   hit(): void {
@@ -186,6 +191,47 @@ class Sfx {
   /** Стрекот винта вертолёта — один "удар" лопасти. */
   chop(): void {
     this.noise(0.05, 0.12, 180, 90);
+  }
+
+  /** Шаг по каменной ступени. */
+  step(): void {
+    if (this.throttled('step', 90)) return;
+    this.noise(0.05, 0.08, 1200 * this.jitter(), 500);
+  }
+
+  /** Новый порог серии: аккорд тем выше, чем выше порог. */
+  comboUp(tier: number): void {
+    const base = 660 * Math.pow(2, tier / 6);
+    [1, 1.25, 1.5, 2].forEach((m, i) => this.tone('square', base * m, base * m, 0.09, 0.08, i * 0.045));
+  }
+
+  /** Серия оборвалась. */
+  comboBreak(): void {
+    this.tone('triangle', 520, 180, 0.3, 0.14);
+  }
+
+  /** Босс оглушён: звон в ушах. */
+  stun(): void {
+    [1320, 1760, 1320].forEach((f, i) => this.tone('triangle', f, f * 0.98, 0.12, 0.1, i * 0.08));
+    this.noise(0.2, 0.15, 900, 300);
+  }
+
+  /** Погоня: низкий гул перед волной (громче к её началу, k = 0..1). */
+  rumble(k: number): void {
+    this.noise(0.35, 0.12 + k * 0.2, 140, 70);
+    this.tone('sine', 55 + k * 25, 45, 0.35, 0.1 + k * 0.1);
+  }
+
+  /** Погоня: волна пошла. */
+  surge(): void {
+    this.noise(1.1, 0.35, 250, 1400);
+    this.tone('sawtooth', 70, 140, 0.6, 0.12);
+  }
+
+  /** Погоня: волна прошла и не задела. */
+  waveClear(streak: number): void {
+    const base = 523 * Math.pow(2, Math.min(streak - 1, 4) / 12);
+    [1, 1.25, 1.5].forEach((m, i) => this.tone('triangle', base * m, base * m, 0.14, 0.15, i * 0.06));
   }
 
   victory(): void {

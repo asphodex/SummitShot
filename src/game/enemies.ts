@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
-import { BOSS_PHASE2_AT } from './constants';
 import type { Temperature } from './daycycle';
 import type { BossPattern, EnemyKind } from './season';
+import { thinkBoss, thinkBud, thinkEgg } from './bosses';
 
 /** Класс врага — в каждом уровне стараемся смешать разные классы. */
 export type EnemyClass = 'melee' | 'ranged' | 'flyer' | 'tank' | 'special';
@@ -41,16 +41,21 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
   turret: { cls: 'ranged', common: false, unlock: 1, pack: 1, hp: 40, speed: 0, radius: 16, damage: 10, xp: 6, flying: false, temp: 'neutral' },
   // Учебная мишень: стоит на месте и не кусается. Ни в один микс не попадает.
   dummy: { cls: 'special', common: false, unlock: 99, pack: 1, hp: 20, speed: 0, radius: 18, damage: 0, xp: 2, flying: false, temp: 'neutral' },
+  // Бутон росянки: только на арене босса (unlock 99 — в обычные уровни не попадает).
+  bud: { cls: 'special', common: false, unlock: 99, pack: 1, hp: 28, speed: 0, radius: 17, damage: 0, xp: 2, flying: false, temp: 'neutral' },
+  // Яйцо скорпиона: только на арене босса.
+  egg: { cls: 'special', common: false, unlock: 99, pack: 1, hp: 24, speed: 0, radius: 15, damage: 0, xp: 1, flying: false, temp: 'neutral' },
   // Общие — открываются по ходу сезона и встречаются везде.
   gnat: { cls: 'flyer', common: true, unlock: 2, pack: 4, hp: 7, speed: 175, radius: 9, damage: 6, xp: 1, flying: true, temp: 'warm' },
-  healer: { cls: 'special', common: true, unlock: 9, pack: 1, hp: 26, speed: 85, radius: 14, damage: 8, xp: 8, flying: false, temp: 'neutral' },
-  sniper: { cls: 'ranged', common: true, unlock: 12, pack: 1, hp: 24, speed: 80, radius: 14, damage: 10, xp: 7, flying: false, temp: 'neutral' },
+  healer: { cls: 'special', common: true, unlock: 5, pack: 1, hp: 26, speed: 85, radius: 14, damage: 8, xp: 8, flying: false, temp: 'neutral' },
+  sniper: { cls: 'ranged', common: true, unlock: 7, pack: 1, hp: 24, speed: 80, radius: 14, damage: 10, xp: 7, flying: false, temp: 'neutral' },
 };
 
 export const ALL_ENEMY_KINDS = Object.keys(ENEMY_DEFS) as EnemyKind[];
 
 /** Крот под землёй — в него нельзя попасть и он не кусает. */
 export function isHidden(e: Enemy): boolean {
+  if (e.kind === 'boss') return e.state === 'under' || e.state === 'rising';
   return e.kind === 'mole' && e.state === 'under';
 }
 
@@ -68,6 +73,16 @@ export function initialState(kind: EnemyKind): string {
 
 export interface BossState {
   name: string;
+  /** Биом босса без приставки сезона ("shore", "alpine"...) — по нему выбирается своя механика. */
+  id: string;
+  /** Сколько ещё секунд босс оглушён (окно для наказания). */
+  stun: number;
+  /** Атак подряд с последней передышки. */
+  attacks: number;
+  /** Куда смотрит босс (радианы) — у краба спереди панцирь. */
+  facing: number;
+  /** Краб лежит на спине (оглушён после тарана в камень). */
+  flipped: boolean;
   patterns: BossPattern[];
   pattern: BossPattern | null;
   lastPattern: BossPattern | null;
@@ -134,17 +149,37 @@ export interface EnemyWorld {
   healAround(e: Enemy, radius: number, fraction: number): void;
   shake(intensity: number, ms: number): void;
   roar(): void;
+  /** Босс оглушён — сцена показывает это игроку. */
+  bossStunned(e: Enemy, reason: StunReason): void;
+  /** Есть ли камень рядом с точкой — краб, врезавшись в него, переворачивается. */
+  rockNear(x: number, y: number, r: number): boolean;
+  /** Подлечить босса на долю его макс. здоровья (бутоны росянки). */
+  healBoss(fraction: number, from: Enemy): void;
+  /** Босс во второй фазе — его помощники тоже злее. */
+  bossEnraged(): boolean;
+  countKind(kind: EnemyKind): number;
+  /** Разбить ледяную колонну рядом с точкой (таран яка). true — колонна была. */
+  breakPillar(x: number, y: number, r: number): boolean;
+  /** Вырастить разбитые ледяные колонны заново. */
+  regrowPillars(): void;
+  /** Лавовый монстр во второй фазе заливает арену лавой. */
+  startLavaFlood(): void;
+  /** Яйцо вылупилось: убрать его и выпустить детёнышей. */
+  hatchEgg(e: Enemy, kind: EnemyKind, count: number): void;
 }
 
-function angleTo(e: Enemy, w: EnemyWorld): number {
+/** Почему босс оглушён: выдохся после серии атак или врезался в стену тараном. */
+export type StunReason = 'rest' | 'wall' | 'flip' | 'buds' | 'pillar' | 'stuck';
+
+export function angleTo(e: Enemy, w: EnemyWorld): number {
   return Math.atan2(w.playerY - e.y, w.playerX - e.x);
 }
 
-function distTo(e: Enemy, w: EnemyWorld): number {
+export function distTo(e: Enemy, w: EnemyWorld): number {
   return Math.hypot(w.playerX - e.x, w.playerY - e.y);
 }
 
-function moveAt(e: Enemy, angle: number, speed: number): void {
+export function moveAt(e: Enemy, angle: number, speed: number): void {
   e.vx = Math.cos(angle) * speed;
   e.vy = Math.sin(angle) * speed;
 }
@@ -168,6 +203,8 @@ export function thinkEnemy(e: Enemy, w: EnemyWorld, dt: number): void {
     case 'sniper': return thinkSniper(e, w);
     case 'mole': return thinkMole(e, w);
     case 'dummy': return thinkDummy(e);
+    case 'bud': return thinkBud(e, w, dt);
+    case 'egg': return thinkEgg(e, w);
     case 'boss': return thinkBoss(e, w, dt);
   }
 }
@@ -425,160 +462,4 @@ function thinkBlob(e: Enemy, w: EnemyWorld): void {
     e.squash = -0.3;
     moveAt(e, angleTo(e, w) + (Math.random() - 0.5) * 0.5, e.speed * (e.small ? 3.2 : 2.6));
   }
-}
-
-// --- Босс ---------------------------------------------------------------------------
-
-function pickPattern(b: BossState): BossPattern {
-  const options = b.patterns.filter((p) => p !== b.lastPattern);
-  return options[Math.floor(Math.random() * options.length)] ?? b.patterns[0];
-}
-
-function thinkBoss(e: Enemy, w: EnemyWorld, dt: number): void {
-  const b = e.boss;
-  if (!b) return;
-
-  if (!b.phase2 && e.hp < e.maxHp * BOSS_PHASE2_AT) {
-    b.phase2 = true;
-    e.flash = 0.4;
-    w.roar();
-    w.shake(0.02, 500);
-  }
-
-  if (b.pattern !== 'charge') hover(e, w);
-
-  if (!b.pattern) {
-    b.cooldown -= dt;
-    if (b.cooldown > 0) return;
-    b.pattern = pickPattern(b);
-    b.lastPattern = b.pattern;
-    b.step = 0;
-    b.stepTimer = b.pattern === 'charge' ? 0.7 : 0.3;
-    if (b.pattern === 'charge') e.state = 'windup';
-    e.squash = -0.15;
-    return;
-  }
-
-  // Таран заканчивается раньше, если босс врезался в стену арены.
-  if (b.pattern === 'charge' && e.state === 'charge' && e.bumped) b.stepTimer = 0;
-
-  b.stepTimer -= dt;
-  if (b.stepTimer > 0) {
-    if (b.pattern === 'charge' && e.state === 'windup') {
-      e.squash = Math.sin(e.wobble * 50) * 0.06;
-    }
-    return;
-  }
-  runPatternStep(e, b, w);
-}
-
-function hover(e: Enemy, w: EnemyWorld): void {
-  const targetX = Phaser.Math.Clamp(w.playerX, w.minX + 90, w.maxX - 90);
-  const targetY = w.arenaTop + 300 + Math.sin(e.wobble * 1.3) * 26;
-  e.vx = Phaser.Math.Clamp((targetX - e.x) * 1.2, -e.speed, e.speed);
-  e.vy = Phaser.Math.Clamp((targetY - e.y) * 1.2, -e.speed, e.speed);
-}
-
-function endPattern(b: BossState): void {
-  b.pattern = null;
-  b.cooldown = b.phase2 ? 0.75 : 1.25;
-}
-
-function runPatternStep(e: Enemy, b: BossState, w: EnemyWorld): void {
-  const p2 = b.phase2;
-  const aim = angleTo(e, w);
-  b.step += 1;
-
-  switch (b.pattern) {
-    case 'burst': {
-      const n = p2 ? 22 : 16;
-      const off = b.step % 2 ? 0 : Math.PI / n;
-      for (let i = 0; i < n; i++) w.fireShot(e.x, e.y, off + (i / n) * Math.PI * 2, 175, false);
-      e.squash = 0.3;
-      w.shake(0.006, 120);
-      b.stepTimer = 0.5;
-      if (b.step >= (p2 ? 3 : 2)) endPattern(b);
-      return;
-    }
-    case 'fan': {
-      for (let i = -2; i <= 2; i++) w.fireShot(e.x, e.y, aim + i * 0.17, 270, false);
-      e.squash = 0.2;
-      b.stepTimer = 0.33;
-      if (b.step >= (p2 ? 4 : 3)) endPattern(b);
-      return;
-    }
-    case 'spiral': {
-      const arms = p2 ? 3 : 2;
-      b.spin += 0.33;
-      for (let i = 0; i < arms; i++) w.fireShot(e.x, e.y, b.spin + (i / arms) * Math.PI * 2, 170, false);
-      b.stepTimer = 0.085;
-      if (b.step >= 28) endPattern(b);
-      return;
-    }
-    case 'sweep': {
-      // Стена высоких снарядов — от неё спасает только присед или перекат.
-      for (let x = w.minX + 10; x <= w.maxX - 10; x += 38) {
-        w.fireShot(x, e.y + 40, Math.PI / 2, 210, true);
-      }
-      e.squash = 0.35;
-      w.shake(0.008, 150);
-      b.stepTimer = 0.9;
-      if (b.step >= (p2 ? 2 : 1)) endPattern(b);
-      return;
-    }
-    case 'meteor': {
-      const n = p2 ? 6 : 4;
-      w.spawnBlast(w.playerX, w.playerY, 62, 1.1);
-      for (let i = 1; i < n; i++) {
-        w.spawnBlast(
-          Phaser.Math.Clamp(w.playerX + (Math.random() - 0.5) * 360, w.minX + 40, w.maxX - 40),
-          Phaser.Math.Clamp(w.playerY + (Math.random() - 0.5) * 260, w.arenaTop + 240, w.arenaBottom - 40),
-          62,
-          1.1 + i * 0.12,
-        );
-      }
-      e.squash = 0.3;
-      b.stepTimer = 1.4;
-      endPattern(b);
-      return;
-    }
-    case 'summon': {
-      if (w.countMinions() < 6) {
-        const n = p2 ? 3 : 2;
-        for (let i = 0; i < n; i++) {
-          const a = (i / n) * Math.PI * 2 + Math.random();
-          w.spawnMinion(b.minion, e.x + Math.cos(a) * 80, e.y + 40 + Math.sin(a) * 50);
-        }
-      }
-      e.squash = 0.3;
-      endPattern(b);
-      return;
-    }
-    case 'charge': {
-      runCharge(e, b, w);
-      return;
-    }
-    default:
-      endPattern(b);
-  }
-}
-
-function runCharge(e: Enemy, b: BossState, w: EnemyWorld): void {
-  const charges = b.phase2 ? 3 : 2;
-  if (e.state !== 'charge') {
-    e.state = 'charge';
-    moveAt(e, angleTo(e, w), b.phase2 ? 600 : 520);
-    b.stepTimer = 0.9;
-    return;
-  }
-  e.state = 'windup';
-  e.vx = 0;
-  e.vy = 0;
-  w.shake(0.012, 180);
-  if (b.step >= charges * 2) {
-    e.state = 'idle';
-    endPattern(b);
-    return;
-  }
-  b.stepTimer = 0.55;
 }

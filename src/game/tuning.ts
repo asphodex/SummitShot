@@ -7,8 +7,8 @@ import * as C from './constants';
  */
 export const TUNING = {
   dayCycle: {
-    /** Пикселей подъёма на полную смену дня ночью (и столько же — обратно). */
-    climbPerPhase: C.CLIMB_PER_PHASE,
+    /** Секунд на полную смену дня ночью (и столько же — обратно). */
+    phaseDuration: C.PHASE_DURATION,
     /** С какой "темноты" (0..1) начинается закат и ночь. */
     duskFrom: C.DUSK_FROM,
     nightFrom: C.NIGHT_FROM,
@@ -28,6 +28,53 @@ export const TUNING = {
     bossHpBoostLast: C.BOSS_HP_BOOST_LAST,
     finalBossHpMul: C.FINAL_BOSS_HP_MUL,
   },
+  /** Уровень-погоня: общие числа и профиль каждой стихии. Пары [a, b] — начало и конец сезона. */
+  chase: {
+    calmTime: [...C.CHASE_CALM_TIME],
+    warnTime: C.CHASE_WARN_TIME,
+    surgeTime: [...C.CHASE_SURGE_TIME],
+    firstCalm: C.CHASE_FIRST_CALM,
+    creepSpeed: C.CHASE_CREEP_SPEED,
+    warnSpeed: C.CHASE_WARN_SPEED,
+    surgeSpeed: [...C.CHASE_SURGE_SPEED],
+    maxLag: C.CHASE_MAX_LAG,
+    hit: C.CHASE_HIT_FRACTION,
+    rewardFraction: C.CHASE_REWARD_FRACTION,
+    enemyMul: C.CHASE_ENEMY_MUL,
+    lengthMul: C.CHASE_LENGTH_MUL,
+    hazards: {
+      tide: { ...C.CHASE_HAZARDS.tide },
+      flood: { ...C.CHASE_HAZARDS.flood },
+      avalanche: { ...C.CHASE_HAZARDS.avalanche },
+      sandstorm: { ...C.CHASE_HAZARDS.sandstorm },
+      lava: { ...C.CHASE_HAZARDS.lava },
+    },
+  },
+  /** Боссы: окно для наказания, награда за мастерство и механика каждого босса. */
+  bosses: {
+    guardDamageMul: C.BOSS_GUARD_DAMAGE_MUL,
+    stunDamageMul: C.BOSS_STUN_DAMAGE_MUL,
+    attacksPerRest: C.BOSS_ATTACKS_PER_REST,
+    restTime: C.BOSS_REST_TIME,
+    wallStun: C.BOSS_WALL_STUN,
+    fastWinTime: C.BOSS_FAST_TIME,
+    bonusChoices: C.BOSS_BONUS_CHOICES,
+    crab: { hpMul: C.CRAB_HP_MUL, shellArc: C.CRAB_SHELL_ARC, turnSpeed: [...C.CRAB_TURN_SPEED], flipStun: C.CRAB_FLIP_STUN },
+    sundew: {
+      hpMul: 1, buds: [...C.ROSE_BUDS], maxBuds: C.ROSE_MAX_BUDS, budHeal: C.ROSE_BUD_HEAL,
+      budShotInterval: C.ROSE_BUD_SHOT_INTERVAL, budsStun: C.ROSE_BUDS_STUN,
+    },
+    yak: { hpMul: 1, pillarStun: C.YAK_PILLAR_STUN },
+    scorpion: {
+      hpMul: 1, burrowTime: [...C.SCORP_BURROW_TIME], burrowSpeed: C.SCORP_BURROW_SPEED,
+      emergeRadius: C.SCORP_EMERGE_RADIUS, emergeDelay: C.SCORP_EMERGE_DELAY, stuckStun: C.SCORP_STUCK_STUN,
+      eggs: [...C.SCORP_EGGS], maxEggs: C.SCORP_MAX_EGGS, eggHatch: C.SCORP_EGG_HATCH,
+    },
+    lava: {
+      hpMul: 1, riseTime: C.LAVA_RISE_TIME, islands: C.LAVA_ISLANDS, shiftTime: C.LAVA_SHIFT_TIME,
+      sinkTime: C.LAVA_SINK_TIME, hit: C.LAVA_FLOOD_HIT,
+    },
+  },
   progression: {
     levelsPerUpgrade: C.LEVELS_PER_UPGRADE,
     burstUnlockLevels: [...C.BURST_UNLOCK_LEVELS],
@@ -37,7 +84,10 @@ export const TUNING = {
 };
 
 /** Эти значения не могут быть нулём: на них делим или от них зависит сила врага. */
-const MUST_BE_POSITIVE = new Set(['climbPerPhase', 'levelsPerUpgrade', 'warm', 'cold']);
+const MUST_BE_POSITIVE = new Set([
+  'phaseDuration', 'levelsPerUpgrade', 'warm', 'cold', 'warnTime', 'lengthMul', 'speedMul', 'surgeTimeMul', 'calmTimeMul',
+  'attacksPerRest', 'bonusChoices', 'hpMul', 'riseTime', 'sinkTime', 'shiftTime', 'islands', 'eggHatch', 'emergeDelay', 'budShotInterval',
+]);
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
