@@ -386,6 +386,9 @@ export const GEYSER_WARN = 0.9;
 /** Тайник: опыт (доля опыта до усиления) и лечение (доля макс. HP). */
 export const CACHE_XP = 0.4;
 export const CACHE_HEAL = 0.15;
+/** Лестница в обход уступа: доля обычной скорости и высота ступени (для покачивания и звука шагов). */
+export const STAIRS_SPEED_MUL = 0.75;
+export const STAIR_STEP = 18;
 /** Выносливость кончилась на стене — герой срывается вниз и теряет эту долю здоровья. */
 export const CLIMB_FALL_HIT = 0.06;
 

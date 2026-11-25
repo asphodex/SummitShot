@@ -206,6 +206,9 @@ export function createCommonTextures(scene: Phaser.Scene): void {
   });
 
   make(scene, 'player', 44, 54, drawScout);
+  // Лазание: вид со спины, руки тянутся вверх — два кадра для перехвата руками.
+  make(scene, 'climbA', 44, 54, (ctx) => drawClimber(ctx, false));
+  make(scene, 'climbB', 44, 54, (ctx) => drawClimber(ctx, true));
 
   make(scene, 'bow', 34, 34, (ctx) => {
     ctx.lineCap = 'round';
@@ -469,6 +472,29 @@ function drawScout(ctx: Ctx): void {
   ellipse(ctx, 22, 8, 12, 4.5, '#6f7a3a');
   ellipse(ctx, 22, 6, 7.5, 5, '#8a9a4a');
   ellipse(ctx, 20, 4.5, 4, 2, '#a8b860');
+}
+
+/** Скаут на стене: одна рука выше другой, одна нога подтянута (alt — зеркально). */
+function drawClimber(ctx: Ctx, alt: boolean): void {
+  const s = alt ? -1 : 1;
+  const leftLeg = alt ? 44 : 38;
+  const rightLeg = alt ? 38 : 44;
+  roundRect(ctx, 13, leftLeg, 7, 10, 3, '#3b3f5c');
+  roundRect(ctx, 24, rightLeg, 7, 10, 3, '#3b3f5c');
+  ellipse(ctx, 22, 34, 13, 11, '#2f8fa6');
+  // Руки вверх: одна выше другой.
+  roundRect(ctx, 6, alt ? 10 : 4, 6, 20, 3, '#2f8fa6');
+  roundRect(ctx, 32, alt ? 4 : 10, 6, 20, 3, '#2f8fa6');
+  ellipse(ctx, 9, alt ? 9 : 3, 4, 4, '#f2c29b');
+  ellipse(ctx, 35, alt ? 3 : 9, 4, 4, '#f2c29b');
+  // Рюкзак — главное, что видно со спины.
+  roundRect(ctx, 11, 20, 22, 22, 6, '#d9682a');
+  roundRect(ctx, 11, 20, 22, 11, 6, '#f28c38');
+  roundRect(ctx, 14, 33, 16, 6, 2, '#b04f1f');
+  roundRect(ctx, 9, 16, 26, 7, 4, '#e8dcc0');
+  ellipse(ctx, 22, 15, 9, 3, '#e04a4a');
+  ellipse(ctx, 22, 9, 7.5, 7, '#7a5a3a');
+  ellipse(ctx, 22 + s, 6, 11, 4, '#6f7a3a');
 }
 
 // --- Враги ------------------------------------------------------------------------

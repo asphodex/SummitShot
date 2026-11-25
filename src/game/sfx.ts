@@ -193,6 +193,12 @@ class Sfx {
     this.noise(0.05, 0.12, 180, 90);
   }
 
+  /** Шаг по каменной ступени. */
+  step(): void {
+    if (this.throttled('step', 90)) return;
+    this.noise(0.05, 0.08, 1200 * this.jitter(), 500);
+  }
+
   /** Новый порог серии: аккорд тем выше, чем выше порог. */
   comboUp(tier: number): void {
     const base = 660 * Math.pow(2, tier / 6);

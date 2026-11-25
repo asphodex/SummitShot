@@ -40,6 +40,7 @@ function hash(x: number, y: number): number {
 export class Terrain {
   readonly walls: RectSpot[];
   readonly climbs: RectSpot[];
+  private readonly ramps: RectSpot[];
   private readonly ravines: RavineSpot[];
   private readonly bridges: Bridge[];
   private readonly traps: Trap[];
@@ -48,6 +49,7 @@ export class Terrain {
   constructor(private scene: Phaser.Scene, layout: Layout, private biome: Biome) {
     this.walls = layout.walls;
     this.climbs = layout.climbs;
+    this.ramps = layout.ramps;
     this.ravines = layout.ravines;
     for (const r of layout.ledges) drawTier(scene, r);
     for (const r of layout.ravines) drawRavine(scene, r, biome);
@@ -107,6 +109,11 @@ export class Terrain {
       if (this.blocksShot(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)) return true;
     }
     return false;
+  }
+
+  /** На лестнице в обход уступа. */
+  onStairs(x: number, y: number): boolean {
+    return this.ramps.some((r) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h);
   }
 
   /** Стена для карабканья под точкой (null — не на стене). */
@@ -351,24 +358,23 @@ function drawRockfallZone(g: Phaser.GameObjects.Graphics, s: TrapSpot, b: Biome)
 }
 
 /**
- * Пологий подъём в обход уступа: земляная тропа между стенками скалы
- * и шевроны вверх — "проход здесь". Без поперечных полос, чтобы не путать с лестницей.
+ * Лестница в обход уступа: каменные ступени (светлая проступь, тёмный подступенок)
+ * между боковыми стенками — подъём, а не просто проход.
  */
 function drawRamp(scene: Phaser.Scene, r: RectSpot, b: Biome): void {
   const g = scene.add.graphics().setDepth(C.DEPTH.decal + 0.6);
-  const dark = toColor(b.groundDark);
-  g.fillStyle(toColor(b.groundLight), 0.45).fillRect(r.x, r.y, r.w, r.h);
-  // Затенение у стенок — тропа будто зажата скалой.
-  for (let i = 0; i < 4; i++) {
-    g.fillStyle(dark, 0.12).fillRect(r.x, r.y, 6 + i * 6, r.h).fillRect(r.x + r.w - 6 - i * 6, r.y, 6 + i * 6, r.h);
+  const tread = toColor(b.rockLight);
+  const riser = toColor(b.rockDark);
+  const side = toColor(b.cliffDark);
+  g.fillStyle(toColor(b.rock), 1).fillRect(r.x, r.y, r.w, r.h);
+  for (let y = r.y; y < r.y + r.h; y += C.STAIR_STEP) {
+    const h = Math.min(C.STAIR_STEP, r.y + r.h - y);
+    g.fillStyle(tread, 1).fillRect(r.x + 10, y, r.w - 20, h * 0.65);
+    g.fillStyle(riser, 1).fillRect(r.x + 10, y + h * 0.65, r.w - 20, h * 0.35);
+    g.fillStyle(0xffffff, 0.25).fillRect(r.x + 10, y, r.w - 20, 2);
   }
-  const cx = r.x + r.w / 2;
-  g.lineStyle(4, dark, 0.45);
-  for (let y = r.y + 26; y < r.y + r.h - 10; y += 40) {
-    g.beginPath();
-    g.moveTo(cx - 16, y + 10);
-    g.lineTo(cx, y);
-    g.lineTo(cx + 16, y + 10);
-    g.strokePath();
-  }
+  // Боковые стенки лестницы.
+  g.fillStyle(side, 1).fillRect(r.x, r.y, 10, r.h).fillRect(r.x + r.w - 10, r.y, 10, r.h);
+  // Тень от уступа под нижней ступенью.
+  g.fillStyle(0x000000, 0.25).fillRect(r.x, r.y + r.h, r.w, 8);
 }

@@ -222,6 +222,10 @@ export class GameScene extends Phaser.Scene {
   private comboTimer = 0;
   /** Сколько урона герой получил к началу уровня — для бонуса "без урона". */
   private levelStartDamage = 0;
+  /** Номер ступени, на которой стоял герой (для звука шагов по лестнице). */
+  private lastStair = 0;
+  /** Сейчас нарисован в позе лазания. */
+  private climbPose = false;
   /** Тайники уровня. */
   private caches: { x: number; y: number; sprite: Img; open: boolean }[] = [];
   /** Когда каждый враг в последний раз наступил на шипы. */
@@ -1105,7 +1109,8 @@ export class GameScene extends Phaser.Scene {
         * (p.crouch ? C.CROUCH_SPEED_MUL : 1)
         * (pool ? C.POOL_SLOW_MUL : 1)
         * (this.chase ? this.chase.dragAt(p.y) : 1)
-        * (this.terrain.inRavine(p.x, p.y) ? C.RAVINE_SLOW : 1);
+        * (this.terrain.inRavine(p.x, p.y) ? C.RAVINE_SLOW : 1)
+        * (this.terrain.onStairs(p.x, p.y) ? C.STAIRS_SPEED_MUL : 1);
       const k = Math.min(1, dt * C.PLAYER_ACCEL);
       p.vx += (move.x * speed - p.vx) * k;
       p.vy += (move.y * speed - p.vy) * k;
@@ -1349,7 +1354,13 @@ export class GameScene extends Phaser.Scene {
     p.squash *= Math.max(0, 1 - dt * 10);
 
     const moving = Math.hypot(p.vx, p.vy) > 30 && p.roll <= 0;
-    const bob = moving ? Math.abs(Math.sin(p.walk)) * 3 : 0;
+    const stairs = this.terrain.onStairs(p.x, p.y);
+    // На лестнице покачивание привязано к ступеням: шаг — вверх-вниз, со звуком.
+    const bob = !moving ? 0 : stairs ? Math.abs(Math.sin((p.y / C.STAIR_STEP) * Math.PI)) * 5 : Math.abs(Math.sin(p.walk)) * 3;
+    const stepIndex = Math.floor(p.y / C.STAIR_STEP);
+    if (stairs && moving && stepIndex !== this.lastStair) sfx.step();
+    this.lastStair = stepIndex;
+    this.syncClimbPose();
     const sx = 1 + p.crouchK * 0.14 - p.squash * 0.5;
     const sy = 1 - p.crouchK * 0.3 + p.squash;
 
@@ -1391,7 +1402,7 @@ export class GameScene extends Phaser.Scene {
     const sin = Math.sin(p.bowAngle);
     const bx = p.x + cos * dist;
     const by = p.y - C.BOW_CHEST_HEIGHT + p.crouchK * 8 + sin * dist;
-    const visible = p.roll <= 0;
+    const visible = p.roll <= 0 && !p.onWall;
     p.bow
       .setVisible(visible)
       .setPosition(bx, by)
@@ -1407,6 +1418,22 @@ export class GameScene extends Phaser.Scene {
       .setRotation(p.bowAngle)
       .setAlpha(Math.min(1, (p.bowDraw - 0.25) * 3))
       .setDepth(C.DEPTH.world + p.y + 2);
+  }
+
+  /** На стене — поза лазания со спины: руки перехватываются по мере подъёма, тень остаётся у подножия. */
+  private syncClimbPose(): void {
+    const p = this.player;
+    if (p.onWall) {
+      p.sprite.setTexture(Math.floor(p.walk / 2.2) % 2 === 0 ? 'climbA' : 'climbB');
+      p.sprite.setFlipX(false);
+      p.shadow.setVisible(false);
+      this.climbPose = true;
+      return;
+    }
+    if (!this.climbPose) return;
+    this.climbPose = false;
+    p.sprite.setTexture('player');
+    p.shadow.setVisible(true);
   }
 
   /** Куда смотрит лук между выстрелами: на ближайшего врага, иначе — по ходу движения. */
