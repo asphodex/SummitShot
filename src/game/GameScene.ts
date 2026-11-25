@@ -2505,6 +2505,16 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  /** Выбор карточки: что предлагали, что взяли и какой по счёту уровень этого улучшения. */
+  private trackChoice(source: 'levelup' | 'boss_bonus' | 'mastery', offered: { id: string }[], picked: string): void {
+    track('upgrade_choice', {
+      level: this.run.level, source,
+      offered: offered.map((o) => o.id), picked,
+      picked_rank: [...this.run.upgrades, ...this.run.abilities].filter((id) => id === picked).length,
+      pick_index: offered.findIndex((o) => o.id === picked),
+    });
+  }
+
   private trackRunEnd(result: 'victory' | 'death'): void {
     const run = this.run;
     track('run_end', {
@@ -2845,6 +2855,7 @@ export class GameScene extends Phaser.Scene {
         const title = this.bossBonus ? `${this.bossBonus} Абилка на выбор из ${TUNING.bosses.bonusChoices}` : 'Награда за босса — новая абилка';
         showChoice(this, title, options, (c) => {
           c.apply(this.run);
+          this.trackChoice(this.bossBonus ? 'mastery' : 'boss_bonus', options, c.id);
           this.runChoices(onDone);
         });
         return;
@@ -2853,9 +2864,11 @@ export class GameScene extends Phaser.Scene {
     if (this.pendingUpgrades > 0) {
       this.pendingUpgrades -= 1;
       this.mode = 'choice';
-      showChoice(this, 'Новое усиление', rollChoices(UPGRADES, this.run), (c) => {
+      const offered = rollChoices(UPGRADES, this.run);
+      showChoice(this, 'Новое усиление', offered, (c) => {
         c.apply(this.run);
         this.run.upgrades.push(c.id);
+        this.trackChoice('levelup', offered, c.id);
         if (c.id === 'shield') this.player.shieldReady = true;
         this.player.stamina = Math.min(this.player.stamina, this.run.maxStamina);
         this.runChoices(onDone);
