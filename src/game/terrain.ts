@@ -1,16 +1,8 @@
 import Phaser from 'phaser';
 import * as C from './constants';
-import type { Layout, RavineSpot, RectSpot, TrapSpot } from './level';
+import type { Layout, RectSpot, TrapSpot } from './level';
 import type { Biome } from './season';
 import { biomeKey, toColor } from './textures';
-
-/** Мост через ущелье: цел, трещит (секунды до обрушения) или уже рухнул. */
-interface Bridge {
-  ravine: RavineSpot;
-  crack: number | null;
-  gone: boolean;
-  g: Phaser.GameObjects.Graphics;
-}
 
 /** Ловушка на сцене: картинка и таймер (камнепад — пауза между камнями, гейзер — до извержения). */
 interface Trap {
@@ -23,8 +15,8 @@ interface Trap {
 
 const SPIKE_CYCLE = C.SPIKE_DOWN + C.SPIKE_WARN + C.SPIKE_UP;
 
-/** Что случилось с мостом за кадр. */
-export type TerrainEvent = { kind: 'crack' | 'collapse'; x: number; y: number; onIt: boolean } | null;
+/** Что делать с героем у обрыва: спрыгнуть вниз (на landY) или упереться (не забраться обратно). */
+export type DropResult = { kind: 'jump'; landY: number } | { kind: 'block'; y: number } | null;
 
 
 /** Псевдослучайное число 0..1 от координат — узор скалы одинаковый при каждом построении. */
@@ -41,8 +33,7 @@ export class Terrain {
   readonly walls: RectSpot[];
   readonly climbs: RectSpot[];
   private readonly ramps: RectSpot[];
-  private readonly ravines: RavineSpot[];
-  private readonly bridges: Bridge[];
+  private readonly drops: RectSpot[];
   private readonly traps: Trap[];
   private time = 0;
 
@@ -50,10 +41,10 @@ export class Terrain {
     this.walls = layout.walls;
     this.climbs = layout.climbs;
     this.ramps = layout.ramps;
-    this.ravines = layout.ravines;
+    this.drops = layout.drops;
     for (const r of layout.ledges) drawTier(scene, r);
     for (const r of layout.ravines) drawRavine(scene, r, biome);
-    this.bridges = layout.ravines.map((ravine) => ({ ravine, crack: null, gone: false, g: drawBridge(scene, ravine, biome) }));
+    for (const r of layout.drops) drawDrop(scene, r, biome);
     this.traps = layout.traps.map((spot) => ({
       spot, g: scene.add.graphics().setDepth(C.DEPTH.decal + 0.7), state: -1,
       timer: spot.kind === 'geyser' ? spot.phase : C.ROCKFALL_INTERVAL,
@@ -67,10 +58,10 @@ export class Terrain {
     for (const r of layout.walls) drawWall(scene, r, biome);
   }
 
-  /** Выталкивает круг (x, y, r) из скал. true — был упор. */
-  pushOut(o: { x: number; y: number }, r: number): boolean {
+  /** Выталкивает круг (x, y, r) из скал (а врагов — ещё и из обрывов). true — был упор. */
+  pushOut(o: { x: number; y: number }, r: number, withDrops = false): boolean {
     let hit = false;
-    for (const w of this.walls) {
+    for (const w of withDrops ? [...this.walls, ...this.drops] : this.walls) {
       if (o.y < w.y - r || o.y > w.y + w.h + r || o.x < w.x - r || o.x > w.x + w.w + r) continue;
       const cx = Phaser.Math.Clamp(o.x, w.x, w.x + w.w);
       const cy = Phaser.Math.Clamp(o.y, w.y, w.y + w.h);
@@ -121,42 +112,19 @@ export class Terrain {
     return this.climbs.find((c) => x > c.x && x < c.x + c.w && y > c.y && y < c.y + c.h) ?? null;
   }
 
-  private onBridge(b: Bridge, x: number, y: number): boolean {
-    const r = b.ravine;
-    return !b.gone && x > r.bridgeX && x < r.bridgeX + C.BRIDGE_WIDTH && y > r.y && y < r.y + r.h;
-  }
-
-  /** На дне ущелья (не на целом мосту) — идти медленнее. */
-  inRavine(x: number, y: number): boolean {
-    for (const r of this.ravines) {
-      if (x < r.x || x > r.x + r.w || y < r.y + C.RAVINE_CLIMB || y > r.y + r.h) continue;
-      return !this.bridges.some((b) => b.ravine === r && this.onBridge(b, x, y));
+  /**
+   * Обрыв: идёшь к нему снизу — спрыгиваешь на дно (landY), со дна обратно — упираешься.
+   * prevY — где герой был до шага, y — где оказался.
+   */
+  crossDrop(x: number, prevY: number, y: number, r: number): DropResult {
+    for (const d of this.drops) {
+      if (x < d.x || x > d.x + d.w) continue;
+      const top = d.y;
+      const bottom = d.y + d.h;
+      if (prevY >= bottom && y < prevY && y < bottom + r) return { kind: 'jump', landY: top - r - 4 };
+      if (prevY <= top && y + r > top) return { kind: 'block', y: top - r };
     }
-    return false;
-  }
-
-  /** Мосты: первый шаг — трещит, через BRIDGE_COLLAPSE секунд рушится, и на его месте тоже приходится карабкаться. */
-  update(dt: number, px: number, py: number): TerrainEvent {
-    let event: TerrainEvent = null;
-    for (const b of this.bridges) {
-      if (b.gone) continue;
-      const on = this.onBridge(b, px, py);
-      if (b.crack === null) {
-        if (!on) continue;
-        b.crack = C.BRIDGE_COLLAPSE;
-        event = { kind: 'crack', x: px, y: py, onIt: true };
-        continue;
-      }
-      b.crack -= dt;
-      b.g.setX(Math.sin(b.crack * 70) * 2);
-      if (b.crack > 0) continue;
-      b.gone = true;
-      const r = b.ravine;
-      this.climbs.push({ x: r.bridgeX, y: r.y, w: C.BRIDGE_WIDTH, h: C.RAVINE_CLIMB });
-      this.scene.tweens.add({ targets: b.g, alpha: 0, y: 40, duration: 380, onComplete: () => b.g.destroy() });
-      event = { kind: 'collapse', x: r.bridgeX + C.BRIDGE_WIDTH / 2, y: r.y + r.h / 2, onIt: on };
-    }
-    return event;
+    return null;
   }
 
   /**
@@ -290,30 +258,28 @@ function drawTier(scene: Phaser.Scene, r: RectSpot): void {
   for (let i = 0; i < 8; i++) g.fillStyle(0x000000, 0.32 * (1 - i / 8)).fillRect(r.x, bottom + i * 7, r.w, 7);
 }
 
-/** Ущелье: тёмное дно с полосами глубины и светлая кромка у нижнего края (отсюда начинается спуск). */
-function drawRavine(scene: Phaser.Scene, r: RavineSpot, b: Biome): void {
+/** Дно ущелья — нижний ярус: темнее земли, с осыпью; у ближнего края тень от обрыва. */
+function drawRavine(scene: Phaser.Scene, r: RectSpot, b: Biome): void {
   const g = scene.add.graphics().setDepth(C.DEPTH.decal + 0.4);
-  const dark = toColor(b.cliffDark);
-  g.fillStyle(dark, 1).fillRect(r.x, r.y, r.w, r.h);
-  g.fillStyle(toColor(b.groundDark), 0.35);
-  for (let y = r.y + C.RAVINE_CLIMB + 14; y < r.y + r.h - 10; y += 26) g.fillRect(r.x, y, r.w, 8);
-  g.fillStyle(toColor(b.rockDark), 0.8);
-  for (let x = r.x + 30; x < r.x + r.w; x += 70) g.fillCircle(x + ((x * 17) % 30), r.y + C.RAVINE_CLIMB + 40 + ((x * 7) % 60), 7);
-  g.lineStyle(4, toColor(b.groundLight), 0.9).lineBetween(r.x, r.y + r.h, r.x + r.w, r.y + r.h);
+  g.fillStyle(0x000000, 0.22).fillRect(r.x, r.y, r.w, r.h);
+  g.fillStyle(toColor(b.rockDark), 0.7);
+  for (let x = r.x + 20; x < r.x + r.w; x += 46) {
+    g.fillCircle(x + hash(x, r.y) * 24, r.y + 20 + hash(r.y, x) * Math.max(10, r.h - 60), 4 + hash(x, x) * 5);
+  }
+  const bottom = r.y + r.h;
+  for (let i = 0; i < 6; i++) g.fillStyle(0x000000, 0.28 * (1 - i / 6)).fillRect(r.x, bottom - C.DROP_HEIGHT - (i + 1) * 8, r.w, 8);
 }
 
-/** Хлипкий мост из досок поперёк ущелья. */
-function drawBridge(scene: Phaser.Scene, r: RavineSpot, b: Biome): Phaser.GameObjects.Graphics {
-  const g = scene.add.graphics().setDepth(C.DEPTH.decal + 0.8);
-  const x = r.bridgeX;
-  const wood = toColor(b.trunk);
-  g.fillStyle(0x000000, 0.25).fillRect(x + 4, r.y, C.BRIDGE_WIDTH, r.h);
-  for (let y = r.y; y < r.y + r.h; y += 14) {
-    g.fillStyle(wood, 1).fillRect(x, y, C.BRIDGE_WIDTH, 11);
-    g.fillStyle(0x000000, 0.2).fillRect(x, y + 9, C.BRIDGE_WIDTH, 2);
+/** Край обрыва: светлая кромка земли и тёмный срез вниз — отсюда спрыгивают. */
+function drawDrop(scene: Phaser.Scene, r: RectSpot, b: Biome): void {
+  const g = scene.add.graphics().setDepth(C.DEPTH.decal + 0.45);
+  g.fillStyle(toColor(b.cliffDark), 1).fillRect(r.x, r.y, r.w, r.h * 0.6);
+  g.fillStyle(toColor(b.groundLight), 1).fillRect(r.x, r.y + r.h * 0.6, r.w, r.h * 0.4);
+  // Неровная кромка: комья земли свисают в обрыв.
+  g.fillStyle(toColor(b.groundLight), 1);
+  for (let x = r.x; x < r.x + r.w; x += 18) {
+    g.fillTriangle(x, r.y + r.h * 0.6, x + 9, r.y + r.h * 0.6 - 4 - hash(x, r.y) * 8, x + 18, r.y + r.h * 0.6);
   }
-  g.lineStyle(3, 0x5a3a20, 1).lineBetween(x + 3, r.y, x + 3, r.y + r.h).lineBetween(x + C.BRIDGE_WIDTH - 3, r.y, x + C.BRIDGE_WIDTH - 3, r.y + r.h);
-  return g;
 }
 
 /** Плита с шипами: спрятаны — только отверстия, предупреждение — кончики, торчат — частокол. */

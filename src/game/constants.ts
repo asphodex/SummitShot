@@ -357,13 +357,12 @@ export const GATE_OPENING = 96;
 /** Карабканье: доля обычной скорости и расход выносливости в секунду. */
 export const CLIMB_SPEED_MUL = 0.45;
 export const CLIMB_STAMINA_DRAIN = 30;
-/** Ущелье: глубина (начало → конец сезона), высота стены, по которой выбираются наверх, замедление на дне. */
-export const RAVINE_DEPTH = [220, 290];
-export const RAVINE_CLIMB = 100;
-export const RAVINE_SLOW = 0.6;
-/** Мост через ущелье: ширина и через сколько секунд после первого шага он рушится. */
-export const BRIDGE_WIDTH = 70;
-export const BRIDGE_COLLAPSE = 1;
+/** Ущелье: общая глубина участка (начало → конец сезона) и толщина дальней скальной стены. */
+export const RAVINE_DEPTH = [240, 300];
+export const RAVINE_WALL = 110;
+/** Обрыв на ближнем краю ущелья: его толщина и сколько длится прыжок вниз. */
+export const DROP_HEIGHT = 26;
+export const JUMP_TIME = 0.32;
 /** Развилка: длина хребта, который делит путь на две тропы, и его ширина. */
 export const FORK_LENGTH = [600, 800];
 export const RIDGE_WIDTH = 70;

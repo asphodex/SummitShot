@@ -115,6 +115,8 @@ interface Player {
   lightningTimer: number; secondWindUsed: boolean;
   /** Карабкается по скальной стене: медленно, тратит выносливость, не стреляет. */
   onWall: boolean;
+  /** Прыжок с обрыва: сколько секунд осталось, откуда и куда по высоте. */
+  jump: number; jumpFromY: number; jumpToY: number;
 }
 
 /** Как враг получил урон — от этого зависят эффекты. */
@@ -228,6 +230,8 @@ export class GameScene extends Phaser.Scene {
   private climbPose = false;
   /** Тайники уровня. */
   private caches: { x: number; y: number; sprite: Img; open: boolean }[] = [];
+  /** Последняя проверка, видит ли враг героя. */
+  private sightCache = new Map<Enemy, { at: number; sees: boolean }>();
   /** Когда каждый враг в последний раз наступил на шипы. */
   private spikeHitAt = new Map<Enemy, number>();
   /** Скалы, стены для карабканья и прочая местность вылазки. */
@@ -326,6 +330,7 @@ export class GameScene extends Phaser.Scene {
     this.comboTimer = 0;
     this.caches = [];
     this.spikeHitAt.clear();
+    this.sightCache.clear();
     this.bossFx = null;
     this.brokenPillars = [];
     this.lava = null;
@@ -743,6 +748,7 @@ export class GameScene extends Phaser.Scene {
       shieldRing: this.add.image(x, y, 'ring').setTint(0x7fd8ff).setScale(0.5).setAlpha(0),
       lightningTimer: C.LIGHTNING_INTERVAL, secondWindUsed: false,
       onWall: false,
+      jump: 0, jumpFromY: 0, jumpToY: 0,
     };
   }
 
@@ -1094,6 +1100,10 @@ export class GameScene extends Phaser.Scene {
     p.invuln -= dt;
     p.staminaDelay -= dt;
 
+    if (p.jump > 0) {
+      this.updateJump(dt);
+      return;
+    }
     const wall = p.roll > 0 ? null : this.terrain.climbAt(p.x, p.y);
     p.onWall = !!wall;
     if (p.roll > 0) {
@@ -1109,7 +1119,6 @@ export class GameScene extends Phaser.Scene {
         * (p.crouch ? C.CROUCH_SPEED_MUL : 1)
         * (pool ? C.POOL_SLOW_MUL : 1)
         * (this.chase ? this.chase.dragAt(p.y) : 1)
-        * (this.terrain.inRavine(p.x, p.y) ? C.RAVINE_SLOW : 1)
         * (this.terrain.onStairs(p.x, p.y) ? C.STAIRS_SPEED_MUL : 1);
       const k = Math.min(1, dt * C.PLAYER_ACCEL);
       p.vx += (move.x * speed - p.vx) * k;
@@ -1133,12 +1142,46 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    const prevY = p.y;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     this.collidePlayer();
+    this.checkDrop(prevY);
   }
 
-  /** Мосты через ущелья трещат и рушатся; ловушки; тайники. */
+  /** У обрыва: снизу — прыжок на дно ущелья, со дна обратно — упор. */
+  private checkDrop(prevY: number): void {
+    const p = this.player;
+    const drop = this.terrain.crossDrop(p.x, prevY, p.y, this.playerRadius());
+    if (!drop) return;
+    if (drop.kind === 'block') {
+      p.y = drop.y;
+      p.vy = Math.min(p.vy, 0);
+      return;
+    }
+    p.roll = 0;
+    p.jump = C.JUMP_TIME;
+    p.jumpFromY = p.y;
+    p.jumpToY = drop.landY;
+    sfx.roll();
+  }
+
+  /** Прыжок вниз: без управления, по дуге; на приземлении — пыль и приседание. */
+  private updateJump(dt: number): void {
+    const p = this.player;
+    p.jump -= dt;
+    const t = 1 - Math.max(0, p.jump) / C.JUMP_TIME;
+    p.y = Phaser.Math.Linear(p.jumpFromY, p.jumpToY, t);
+    p.vx *= Math.max(0, 1 - dt * 6);
+    p.x += p.vx * dt;
+    p.vy = 0;
+    if (p.jump > 0) return;
+    p.squash = 0.35;
+    this.dust.explode(12, p.x, p.y);
+    sfx.step();
+  }
+
+  /** Ловушки и тайники. */
   private updateTerrain(dt: number): void {
     const p = this.player;
     const cam = this.cameras.main;
@@ -1148,17 +1191,6 @@ export class GameScene extends Phaser.Scene {
     for (const c of this.caches) {
       if (!c.open && Math.hypot(c.x - p.x, c.y - p.y) < 34) this.openCache(c);
     }
-    const event = this.terrain.update(dt, p.x, p.y);
-    if (!event) return;
-    if (event.kind === 'crack') {
-      sfx.block();
-      this.popText(event.x, event.y - 50, 'Трещит!', '#ffd8a0', 18);
-      return;
-    }
-    sfx.boom();
-    this.chunks.particleTint = toColor(this.plan.biome.trunk);
-    this.chunks.explode(18, event.x, event.y);
-    if (event.onIt) this.popText(p.x, p.y - 50, 'Мост рухнул!', '#ffb0a0', 20);
   }
 
   /** Шипы ранят и врагов — их можно заманить. */
@@ -1356,7 +1388,8 @@ export class GameScene extends Phaser.Scene {
     const moving = Math.hypot(p.vx, p.vy) > 30 && p.roll <= 0;
     const stairs = this.terrain.onStairs(p.x, p.y);
     // На лестнице покачивание привязано к ступеням: шаг — вверх-вниз, со звуком.
-    const bob = !moving ? 0 : stairs ? Math.abs(Math.sin((p.y / C.STAIR_STEP) * Math.PI)) * 5 : Math.abs(Math.sin(p.walk)) * 3;
+    const hop = p.jump > 0 ? Math.sin((1 - p.jump / C.JUMP_TIME) * Math.PI) * 22 : 0;
+    const bob = hop + (!moving ? 0 : stairs ? Math.abs(Math.sin((p.y / C.STAIR_STEP) * Math.PI)) * 5 : Math.abs(Math.sin(p.walk)) * 3);
     const stepIndex = Math.floor(p.y / C.STAIR_STEP);
     if (stairs && moving && stepIndex !== this.lastStair) sfx.step();
     this.lastStair = stepIndex;
@@ -1935,7 +1968,8 @@ export class GameScene extends Phaser.Scene {
     for (const e of this.enemies) {
       if (e.dead) continue;
       if (!e.awake) {
-        if (e.kind !== 'boss' && this.levelTime > C.START_GRACE && e.y > cam.scrollY + C.WAKE_INSET && e.y < cam.scrollY + this.worldViewH()) this.wake(e);
+        if (e.kind !== 'boss' && this.levelTime > C.START_GRACE && e.y > cam.scrollY + C.WAKE_INSET && e.y < cam.scrollY + this.worldViewH()
+          && this.enemySees(e)) this.wake(e);
         // Спящий враг за экраном: просто прячем, без анимации.
         if (!e.awake && !this.isOnScreen(e.y)) {
           e.sprite.setVisible(false);
@@ -1953,15 +1987,19 @@ export class GameScene extends Phaser.Scene {
 
       e.bumped = false;
       const power = this.strengthOf(e);
-      this.shooter = e;
-      thinkEnemy(e, this.world, dt * mul);
-      this.shooter = null;
-      e.x += (e.vx * mul * power + e.kx) * dt;
-      e.y += (e.vy * mul * power + e.ky) * dt;
+      if (this.enemySees(e)) {
+        this.shooter = e;
+        thinkEnemy(e, this.world, dt * mul);
+        this.shooter = null;
+      } else {
+        // Героя за скалой не видно — враг стоит и ждёт, не стреляет.
+        e.vx = 0;
+        e.vy = 0;
+      }
+      this.moveEnemy(e, (e.vx * mul * power + e.kx) * dt, (e.vy * mul * power + e.ky) * dt);
       const damp = Math.max(0, 1 - dt * 10);
       e.kx *= damp;
       e.ky *= damp;
-      this.collideEnemy(e);
 
       if (e.kind === 'sniper' && e.state === 'aim') this.drawAimLine(e);
 
@@ -1976,6 +2014,27 @@ export class GameScene extends Phaser.Scene {
 
     this.separateEnemies();
     this.enemies = this.enemies.filter((e) => !e.dead);
+  }
+
+  /** Видит ли враг героя (скалы закрывают обзор). Проверка раз в 0.25 с — она не бесплатная. */
+  private enemySees(e: Enemy): boolean {
+    if (e.kind === 'boss') return true;
+    const cached = this.sightCache.get(e);
+    if (cached && this.levelTime - cached.at < 0.25) return cached.sees;
+    const p = this.player;
+    const sees = !this.terrain.lineBlocked(e.x, e.y, p.x, p.y);
+    this.sightCache.set(e, { at: this.levelTime, sees });
+    return sees;
+  }
+
+  /** Двигает врага мелкими шагами: быстрый враг не проскочит тонкую стену за один кадр. */
+  private moveEnemy(e: Enemy, dx: number, dy: number): void {
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 10));
+    for (let i = 0; i < steps; i++) {
+      e.x += dx / steps;
+      e.y += dy / steps;
+      this.collideEnemy(e);
+    }
   }
 
   /** Красный лазер снайпера: тонкий, пока целится, и толстый перед выстрелом. */
@@ -2012,7 +2071,9 @@ export class GameScene extends Phaser.Scene {
 
   private collideEnemy(e: Enemy): void {
     if (!e.flying && this.pushOutOfObstacles(e, e.radius * 0.8)) e.bumped = true;
-    if (!e.flying && this.terrain.pushOut(e, e.radius * 0.8)) e.bumped = true;
+    if (!e.flying && this.terrain.pushOut(e, e.radius * 0.8, true)) e.bumped = true;
+    // Брёвна задерживают наземных врагов так же, как героя (летающие — над ними).
+    if (!e.flying && e.kind !== 'boss') for (const beam of this.beams) this.pushOutOfBeam(e, e.radius * 0.7, beam);
     const minX = this.layout.minX + e.radius * 0.5;
     const maxX = this.layout.maxX - e.radius * 0.5;
     if (e.x < minX || e.x > maxX) {

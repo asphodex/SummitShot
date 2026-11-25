@@ -52,11 +52,6 @@ export interface RectSpot {
   h: number;
 }
 
-/** Ущелье во всю ширину: дно (замедляет), сверху стена для подъёма, поперёк — хлипкий мост. */
-export interface RavineSpot extends RectSpot {
-  bridgeX: number;
-}
-
 export type TrapKind = 'spikes' | 'rockfall' | 'geyser';
 
 /** Ловушка: шипы и камнепад занимают прямоугольник, гейзер — точка (w = h = 0). phase — сдвиг цикла. */
@@ -96,7 +91,10 @@ export interface Layout {
   ramps: RectSpot[];
   /** Полосы уступов во всю ширину: выше уступа — следующий ярус (светлее, с тенью от скалы). */
   ledges: RectSpot[];
-  ravines: RavineSpot[];
+  /** Дно ущелий — нижний ярус (только картинка). */
+  ravines: RectSpot[];
+  /** Обрывы: сверху вниз — спрыгнуть можно, обратно не забраться. Враги не проходят вовсе. */
+  drops: RectSpot[];
   traps: TrapSpot[];
   /** Тайники (сундуки) с опытом и лечением — обычно в стороне от прямого пути. */
   caches: { x: number; y: number }[];
@@ -137,6 +135,7 @@ export function generateLayout(plan: LevelPlan): Layout {
     ramps: [],
     ledges: [],
     ravines: [],
+    drops: [],
     traps: [],
     caches: [],
     bands: [],
@@ -342,7 +341,7 @@ function placeEnemy(layout: Layout, rng: Rng, kind: EnemyKind, x0: number, y0: n
     const x = Phaser.Math.Clamp(x0 + rng.between(-40, 40) * tries, layout.minX + 30, layout.maxX - 30);
     const y = y0 + rng.between(-30, 30) * tries;
     if (layout.obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < o.r + 40)) continue;
-    if ([...layout.walls, ...layout.climbs].some((r) => inRect(r, x, y, 36))) continue;
+    if ([...layout.walls, ...layout.climbs, ...layout.drops].some((r) => inRect(r, x, y, 36))) continue;
     for (let i = 0; i < pack; i++) {
       const a = (i / pack) * Math.PI * 2;
       layout.spawns.push({ kind, x: x + (pack > 1 ? Math.cos(a) * 26 : 0), y: y + (pack > 1 ? Math.sin(a) * 20 : 0) });

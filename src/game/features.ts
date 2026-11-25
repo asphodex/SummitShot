@@ -42,7 +42,7 @@ export function addTerrain(layout: Layout, rng: Rng, plan: LevelPlan, top: numbe
     const h = segmentHeight(kind, rng, progress);
     if (y - h < top + 80) break;
     if (kind === 'ledge') addLedge(layout, rng, plan, y - h, y);
-    else if (kind === 'ravine') addRavine(layout, rng, y - h, y);
+    else if (kind === 'ravine') addRavine(layout, rng, plan, y - h, y);
     else if (kind === 'fork') addFork(layout, rng, plan, y - h, y);
     else if (kind === 'trap') addTrapRun(layout, rng, plan, y - h, y);
     else addGate(layout, rng, y - h, y);
@@ -85,11 +85,15 @@ function fillBand(layout: Layout, y: number, h: number, gaps: [number, number][]
  * В тропиках вместо подъёма бывает расщелина с бревном — пролезть только пригнувшись.
  */
 function addLedge(layout: Layout, rng: Rng, plan: LevelPlan, y: number, yBottom: number): void {
-  const h = yBottom - y;
+  addCliffBand(layout, rng, plan, y, yBottom - y, true);
+}
+
+/** Скальный пояс с обходом (лестница или расщелина с бревном) и стеной для карабканья. */
+function addCliffBand(layout: Layout, rng: Rng, plan: LevelPlan, y: number, h: number, allowCrevice: boolean): void {
   const width = layout.maxX - layout.minX;
   const left = rng.frac() < 0.5;
   const tropics = plan.biome.id.endsWith('tropics');
-  const crevice = rng.frac() < (tropics ? 0.6 : 0.2);
+  const crevice = allowCrevice && rng.frac() < (tropics ? 0.6 : 0.2);
 
   let pass: [number, number];
   if (crevice) {
@@ -132,18 +136,16 @@ function addGate(layout: Layout, rng: Rng, y: number, yBottom: number): void {
 }
 
 /**
- * Ущелье (спуск и подъём): можно спуститься на дно — там медленно — и выбраться наверх по стене,
- * а можно рискнуть мостом: он трещит под ногами и через секунду рушится.
+ * Ущелье: с ближнего края спрыгиваешь вниз (обратно не забраться), по дну — нижнему ярусу —
+ * идёшь к дальней скале и выбираешься по лестнице или верёвке, как на уступе.
  */
-function addRavine(layout: Layout, rng: Rng, y: number, yBottom: number): void {
+function addRavine(layout: Layout, rng: Rng, plan: LevelPlan, y: number, yBottom: number): void {
   const x = layout.minX - EDGE_PAD;
   const w = layout.maxX - layout.minX + EDGE_PAD * 2;
-  const bridgeX = rng.between(layout.minX + 60, layout.maxX - 60 - C.BRIDGE_WIDTH);
-  layout.ravines.push({ x, y, w, h: yBottom - y, bridgeX });
-  // Стена наверху — по обе стороны моста (над мостом карабкаться не нужно, пока он цел).
-  layout.climbs.push({ x, y, w: bridgeX - x, h: C.RAVINE_CLIMB });
-  const right = bridgeX + C.BRIDGE_WIDTH;
-  layout.climbs.push({ x: right, y, w: x + w - right, h: C.RAVINE_CLIMB });
+  addCliffBand(layout, rng, plan, y, C.RAVINE_WALL, false);
+  const floorTop = y + C.RAVINE_WALL;
+  layout.ravines.push({ x, y: floorTop, w, h: yBottom - floorTop });
+  layout.drops.push({ x, y: yBottom - C.DROP_HEIGHT, w, h: C.DROP_HEIGHT });
 }
 
 function trapKindFor(rng: Rng, plan: LevelPlan): TrapKind {
