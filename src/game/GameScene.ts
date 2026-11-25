@@ -40,8 +40,10 @@ import {
   loadRun,
   markTutorialDone,
   newRun,
+  respawnFromCheckpoint,
   rollChoices,
   saveRun,
+  setCheckpoint,
   type AbilityId,
   type RunState,
 } from './upgrades';
@@ -2673,6 +2675,8 @@ export class GameScene extends Phaser.Scene {
     else run.stats.climb = this.totalClimb();
     run.level += 1;
     run.hp = Math.min(run.maxHp, run.hp + run.maxHp * 0.1);
+    // Победа над боссом — чекпоинт: после смерти вернёмся к началу следующего биома с этим билдом.
+    if (this.plan.isBoss) setCheckpoint(run);
     saveRun(run);
     const cam = this.cameras.main;
     cam.fadeOut(450, 20, 10, 30);
@@ -2684,7 +2688,10 @@ export class GameScene extends Phaser.Scene {
     this.mode = 'dead';
     const p = this.player;
     this.chase?.hideHud();
-    clearRun();
+    // Есть чекпоинт — сразу сохраняем забег с него: даже если закрыть игру, "Продолжить" начнёт оттуда.
+    const respawn = respawnFromCheckpoint(this.run);
+    if (respawn) saveRun(respawn);
+    else clearRun();
     sfx.death();
     this.cameras.main.shake(400, 0.02);
     this.hurtFlash = 1;
@@ -2696,11 +2703,22 @@ export class GameScene extends Phaser.Scene {
 
     this.time.delayedCall(900, () => {
       const season = getSeason(this.run.season);
+      const where = `${this.plan.biome.name} · уровень ${this.run.level}/${C.LEVELS_PER_SEASON}`;
+      const fresh = () => {
+        clearRun();
+        this.scene.restart({ run: newRun(this.run.season) });
+      };
+      if (!respawn) {
+        this.showPanel('Экспедиция окончена', `${where}\nСезон «${season.name}» · врагов повержено: ${this.run.kills}`, 'Заново', fresh);
+        return;
+      }
+      const from = planLevel(respawn.season, respawn.level, respawn.seed);
       this.showPanel(
-        'Экспедиция окончена',
-        `${this.plan.biome.name} · уровень ${this.run.level}/${C.LEVELS_PER_SEASON}\nСезон «${season.name}» · врагов повержено: ${this.run.kills}`,
-        'Заново',
-        () => this.scene.restart({ run: newRun(this.run.season) }),
+        'Ты пал',
+        `${where}\nЧекпоинт: ${from.biome.name}, уровень ${respawn.level} — с тем же билдом и полным здоровьем`,
+        'С чекпоинта',
+        () => this.scene.restart({ run: respawn }),
+        { label: 'N — новый забег', key: 'KeyN', onAction: fresh },
       );
     });
   }
@@ -3044,7 +3062,11 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  private showPanel(title: string, body: string, action: string, onAction: () => void): void {
+  /** Панель поверх игры. alt — второе, неприметное действие (своя клавиша и кнопка под основной). */
+  private showPanel(
+    title: string, body: string, action: string, onAction: () => void,
+    alt?: { label: string; key: string; onAction: () => void },
+  ): void {
     const cx = viewWidth(this) / 2;
     const cy = viewHeight(this) / 2;
     const style = { fontFamily: C.FONT, fontStyle: 'bold', stroke: '#1a1020', align: 'center' };
@@ -3059,22 +3081,29 @@ export class GameScene extends Phaser.Scene {
 
     this.tweens.add({ targets: dim, alpha: 1, duration: 300 });
     this.tweens.add({ targets: head, scale: 1, duration: 500, ease: 'Back.Out' });
-    this.tweens.add({ targets: [text, button], alpha: 1, duration: 300, delay: 300 });
+    const altButton = alt ? this.add.text(cx, cy + 160, alt.label, {
+      ...style, fontSize: '18px', color: '#e8dccc', strokeThickness: 4,
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(C.DEPTH.modal + 1).setAlpha(0) : null;
+
+    this.tweens.add({ targets: [text, button, ...(altButton ? [altButton] : [])], alpha: 1, duration: 300, delay: 300 });
     this.tweens.add({ targets: button, scale: 1.06, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.InOut', delay: 600 });
 
     let used = false;
-    const go = () => {
+    const run = (action: () => void) => {
       if (used) return;
       used = true;
       this.input.keyboard?.off('keydown', onKey);
       sfx.pick();
-      onAction();
+      action();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (!event.repeat && ['Space', 'Enter', 'KeyR'].includes(event.code)) go();
+      if (event.repeat) return;
+      if (alt && event.code === alt.key) run(alt.onAction);
+      else if (['Space', 'Enter', 'KeyR'].includes(event.code)) run(onAction);
     };
     this.time.delayedCall(900, () => {
-      button.setInteractive({ useHandCursor: true }).on('pointerdown', go);
+      button.setInteractive({ useHandCursor: true }).on('pointerdown', () => run(onAction));
+      if (alt) altButton?.setInteractive({ useHandCursor: true }).on('pointerdown', () => run(alt.onAction));
       this.input.keyboard?.on('keydown', onKey);
     });
   }

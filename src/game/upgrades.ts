@@ -50,7 +50,12 @@ export interface RunStats {
   killsByKind: Record<string, number>;
   /** За сколько секунд побеждён каждый босс. */
   bossTimes: number[];
+  /** Сколько раз герой погиб и вернулся на чекпоинт. */
+  deaths: number;
 }
+
+/** Снимок забега на чекпоинте — всё, кроме статистики и самого чекпоинта. */
+export type Checkpoint = Omit<RunState, 'stats' | 'checkpoint'>;
 
 /** Всё, что переживает переход между уровнями (и сохраняется). */
 export interface RunState {
@@ -80,12 +85,14 @@ export interface RunState {
   xpNeeded: number;
   kills: number;
   stats: RunStats;
+  /** Чекпоинт: состояние на начало биома после последнего побеждённого босса (null — ещё нет). */
+  checkpoint: Checkpoint | null;
 }
 
 export function newStats(): RunStats {
   return {
     time: 0, climb: 0, arrows: 0, hits: 0, crits: 0, damageDealt: 0, damageTaken: 0,
-    rolls: 0, dodges: 0, orbs: 0, bosses: 0, killsByKind: {}, bossTimes: [],
+    rolls: 0, dodges: 0, orbs: 0, bosses: 0, killsByKind: {}, bossTimes: [], deaths: 0,
   };
 }
 
@@ -116,6 +123,7 @@ export function newRun(season: number): RunState {
     xpNeeded: 0,
     kills: 0,
     stats: newStats(),
+    checkpoint: null,
   };
 }
 
@@ -284,6 +292,25 @@ export const ABILITIES: Choice<AbilityId>[] = [
 export function rollChoices<T extends string>(pool: Choice<T>[], run: RunState, count = 3): Choice<T>[] {
   const available = pool.filter((c) => c.canTake(run));
   return Phaser.Utils.Array.Shuffle([...available]).slice(0, count);
+}
+
+// --- Чекпоинт -------------------------------------------------------------------
+
+/** Запоминает текущее состояние как чекпоинт (вызывается при выходе с уровня босса). */
+export function setCheckpoint(run: RunState): void {
+  const { stats: _stats, checkpoint: _old, ...rest } = run;
+  run.checkpoint = JSON.parse(JSON.stringify(rest)) as Checkpoint;
+}
+
+/**
+ * Забег после смерти: возвращаемся к чекпоинту с полным здоровьем.
+ * Статистика (время, убийства по видам) продолжается, смерть засчитывается. null — чекпоинта нет.
+ */
+export function respawnFromCheckpoint(run: RunState): RunState | null {
+  if (!run.checkpoint) return null;
+  const snapshot = JSON.parse(JSON.stringify(run.checkpoint)) as Checkpoint;
+  const stats = { ...run.stats, deaths: run.stats.deaths + 1 };
+  return { ...snapshot, hp: snapshot.maxHp, stats, checkpoint: run.checkpoint };
 }
 
 // --- Сохранение ------------------------------------------------------------------

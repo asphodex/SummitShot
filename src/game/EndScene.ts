@@ -199,7 +199,7 @@ export class EndScene extends Phaser.Scene {
       ['Критов', `${s.crits}`],
       ['Перекатов', `${s.rolls}`],
       ['Уклонений', `${s.dodges}`],
-      ['Кристаллов опыта', `${s.orbs}`],
+      ['Возвращений на чекпоинт', `${s.deaths ?? 0}`],
     ];
     const cols = 5;
     const w = PANEL_W / cols;
