@@ -464,3 +464,11 @@ export const FONT = '"Trebuchet MS", "Segoe UI", system-ui, sans-serif';
 export const MAX_POPUPS = 40;
 /** Запас за краями экрана, внутри которого объекты ещё рисуются. */
 export const CULL_MARGIN = 220;
+
+/** Метрики: номер счётчика Яндекс Метрики (тот же, что в index.html) и где хранятся анонимные id. */
+export const METRIKA_ID = 114661724;
+export const PLAYER_ID_KEY = 'summit-shot-player-id';
+/** Итог обучения этого игрока ('completed' | 'skipped') — группа для сравнения в метриках. */
+export const TUTORIAL_RESULT_KEY = 'summit-shot-tutorial-result';
+/** Нажатие пробела короче этого (с) — «тык», длиннее — «зажатие». */
+export const SPACE_TAP_MAX = 0.25;
