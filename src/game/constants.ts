@@ -253,6 +253,8 @@ export const SKY_NIGHT = 0x5a68b0;
 export const FOG_ALPHA = 0.4;
 
 export const SAVE_KEY = 'summit-shot-save-v1';
+/** Лучший счёт за все забеги. */
+export const BEST_SCORE_KEY = 'summit-shot-best-score';
 /** Отметка, что обучение пройдено — второй раз его не показываем. */
 export const TUTORIAL_KEY = 'summit-shot-tutorial-done';
 /** Где хранится раскладка сенсорного управления (позиции и размеры). */
@@ -302,6 +304,31 @@ export const CHASE_HAZARDS = {
 };
 /** На каком расстоянии над кромкой действует засасывание (suction). */
 export const CHASE_SUCTION_RANGE = 150;
+
+// --- Счёт и комбо ------------------------------------------------------------------
+
+/** Серия убийств: каждое убийство продлевает её на столько секунд; урон по герою её обрывает. */
+export const COMBO_WINDOW = 3;
+/** Пороги серии и множитель счёта на каждом пороге. */
+export const COMBO_TIERS = [
+  { at: 0, mul: 1 },
+  { at: 5, mul: 1.5 },
+  { at: 12, mul: 2 },
+  { at: 25, mul: 3 },
+];
+/** Какая часть множителя идёт и в опыт: 0.5 — при ×3 опыта вдвое больше. */
+export const COMBO_XP_SHARE = 0.5;
+/** Очки: за единицу опыта врага, за босса, тайник, чистую волну (× серия волн). */
+export const SCORE_PER_XP = 10;
+export const SCORE_BOSS = 2000;
+export const SCORE_CACHE = 250;
+export const SCORE_WAVE = 150;
+/** Итоги уровня: за прохождение, без урона и за скорость (очков за каждую секунду быстрее нормы). */
+export const SCORE_LEVEL = 300;
+export const SCORE_NO_HIT = 500;
+export const SCORE_PER_SECOND = 15;
+/** Норма времени уровня: длина / скорость героя × этот запас. */
+export const PAR_TIME_MUL = 1.8;
 
 // --- Местность "вылазки": уступы, ворота, карабканье ---------------------------------
 

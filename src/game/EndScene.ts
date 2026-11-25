@@ -195,8 +195,8 @@ export class EndScene extends Phaser.Scene {
       ['Урон нанесён', formatNumber(s.damageDealt)],
       ['Урон получен', formatNumber(s.damageTaken)],
       ['Точность', `${accuracy}%`],
-      ['Выпущено стрел', formatNumber(s.arrows)],
-      ['Критов', `${s.crits}`],
+      ['Счёт', formatNumber(this.run.score ?? 0)],
+      ['Лучшая серия', `${s.bestCombo ?? 0}`],
       ['Перекатов', `${s.rolls}`],
       ['Уклонений', `${s.dodges}`],
       ['Возвращений на чекпоинт', `${s.deaths ?? 0}`],
@@ -272,7 +272,7 @@ export class EndScene extends Phaser.Scene {
   private summaryText(): string {
     const s = this.run.stats;
     return `Я покорил вершину в ${GAME_TITLE}! ${LEVELS_PER_SEASON} уровней за ${formatTime(s.time)}, `
-      + `врагов повержено: ${this.run.kills}, уклонений: ${s.dodges}.`;
+      + `врагов повержено: ${this.run.kills}, счёт: ${Math.round(this.run.score ?? 0)}.`;
   }
 
   /** Скриншот без кнопок: системное "Поделиться", а если его нет — скачивание PNG. */

@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import {
+  BEST_SCORE_KEY,
   MAGNET_MUL,
   MAX_BURST,
   MAX_ORBIT,
@@ -52,6 +53,8 @@ export interface RunStats {
   bossTimes: number[];
   /** Сколько раз герой погиб и вернулся на чекпоинт. */
   deaths: number;
+  /** Самая длинная серия убийств. */
+  bestCombo: number;
 }
 
 /** Снимок забега на чекпоинте — всё, кроме статистики и самого чекпоинта. */
@@ -84,6 +87,8 @@ export interface RunState {
   xp: number;
   xpNeeded: number;
   kills: number;
+  /** Счёт забега (при возврате на чекпоинт откатывается — это и есть цена смерти). */
+  score: number;
   stats: RunStats;
   /** Чекпоинт: состояние на начало биома после последнего побеждённого босса (null — ещё нет). */
   checkpoint: Checkpoint | null;
@@ -92,7 +97,7 @@ export interface RunState {
 export function newStats(): RunStats {
   return {
     time: 0, climb: 0, arrows: 0, hits: 0, crits: 0, damageDealt: 0, damageTaken: 0,
-    rolls: 0, dodges: 0, orbs: 0, bosses: 0, killsByKind: {}, bossTimes: [], deaths: 0,
+    rolls: 0, dodges: 0, orbs: 0, bosses: 0, killsByKind: {}, bossTimes: [], deaths: 0, bestCombo: 0,
   };
 }
 
@@ -122,6 +127,7 @@ export function newRun(season: number): RunState {
     xp: 0,
     xpNeeded: 0,
     kills: 0,
+    score: 0,
     stats: newStats(),
     checkpoint: null,
   };
@@ -292,6 +298,28 @@ export const ABILITIES: Choice<AbilityId>[] = [
 export function rollChoices<T extends string>(pool: Choice<T>[], run: RunState, count = 3): Choice<T>[] {
   const available = pool.filter((c) => c.canTake(run));
   return Phaser.Utils.Array.Shuffle([...available]).slice(0, count);
+}
+
+// --- Рекорд ---------------------------------------------------------------------
+
+export function loadBestScore(): number {
+  try {
+    return Number(localStorage.getItem(BEST_SCORE_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Сохраняет счёт, если он лучше рекорда. true — новый рекорд. */
+export function submitScore(score: number): boolean {
+  const best = loadBestScore();
+  if (score <= best) return false;
+  try {
+    localStorage.setItem(BEST_SCORE_KEY, String(Math.round(score)));
+  } catch {
+    // ignore
+  }
+  return true;
 }
 
 // --- Чекпоинт -------------------------------------------------------------------

@@ -4,7 +4,7 @@ import { getSeason, planLevel } from './season';
 import { sfx } from './sfx';
 import { isTouchDevice, openTouchEditor } from './touch';
 import { biomeKey, createBiomeTextures, createCommonTextures, toColor } from './textures';
-import { loadRun, newRun, type RunState } from './upgrades';
+import { loadBestScore, loadRun, newRun, type RunState } from './upgrades';
 import { RENDER_SCALE, setupView, viewHeight, viewWidth } from './view';
 
 const SCROLL_SPEED = 40;
@@ -61,6 +61,13 @@ export class MenuScene extends Phaser.Scene {
     this.add.text(viewWidth(this) / 2, 178, `Сезон ${season + 1} · ${getSeason(season).name}`, {
       fontFamily: FONT, fontSize: '22px', fontStyle: 'bold', color: '#ffd8a0', stroke: '#1a1020', strokeThickness: 5,
     }).setOrigin(0.5).setDepth(DEPTH.hud);
+
+    const best = loadBestScore();
+    if (best > 0) {
+      this.add.text(viewWidth(this) / 2, 210, `Рекорд: ${best.toLocaleString('ru-RU')}`, {
+        fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#fff3c4', stroke: '#1a1020', strokeThickness: 4,
+      }).setOrigin(0.5).setDepth(DEPTH.hud);
+    }
 
     let y = 268;
     if (saved) {

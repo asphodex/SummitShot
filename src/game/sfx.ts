@@ -188,6 +188,17 @@ class Sfx {
     this.noise(0.05, 0.12, 180, 90);
   }
 
+  /** Новый порог серии: аккорд тем выше, чем выше порог. */
+  comboUp(tier: number): void {
+    const base = 660 * Math.pow(2, tier / 6);
+    [1, 1.25, 1.5, 2].forEach((m, i) => this.tone('square', base * m, base * m, 0.09, 0.08, i * 0.045));
+  }
+
+  /** Серия оборвалась. */
+  comboBreak(): void {
+    this.tone('triangle', 520, 180, 0.3, 0.14);
+  }
+
   /** Босс оглушён: звон в ушах. */
   stun(): void {
     [1320, 1760, 1320].forEach((f, i) => this.tone('triangle', f, f * 0.98, 0.12, 0.1, i * 0.08));

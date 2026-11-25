@@ -44,6 +44,8 @@ import {
   rollChoices,
   saveRun,
   setCheckpoint,
+  submitScore,
+  loadBestScore,
   type AbilityId,
   type RunState,
 } from './upgrades';
@@ -214,6 +216,11 @@ export class GameScene extends Phaser.Scene {
   private heli: { body: Img; rotor: Img; shadow: Img; ladder: Phaser.GameObjects.Graphics; chop: number } | null = null;
   /** Эффекты босса поверх спрайта (панцирь краба и т.п.). */
   private bossFx: Phaser.GameObjects.Graphics | null = null;
+  /** Серия убийств: длина и сколько секунд осталось до обрыва. */
+  private combo = 0;
+  private comboTimer = 0;
+  /** Сколько урона герой получил к началу уровня — для бонуса "без урона". */
+  private levelStartDamage = 0;
   /** Тайники уровня. */
   private caches: { x: number; y: number; sprite: Img; open: boolean }[] = [];
   /** Когда каждый враг в последний раз наступил на шипы. */
@@ -246,6 +253,7 @@ export class GameScene extends Phaser.Scene {
     createDamageFont(this);
     createBiomeTextures(this, this.plan.biome, this.plan.biomeIndex);
     if (run.xpNeeded <= 0) run.xpNeeded = this.computeXpNeeded();
+    this.levelStartDamage = run.stats.damageTaken;
     saveRun(run);
 
     const cam = this.cameras.main;
@@ -309,6 +317,8 @@ export class GameScene extends Phaser.Scene {
     this.climbing = false;
     this.ladderLength = 0;
     this.chase = null;
+    this.combo = 0;
+    this.comboTimer = 0;
     this.caches = [];
     this.spikeHitAt.clear();
     this.bossFx = null;
@@ -500,7 +510,7 @@ export class GameScene extends Phaser.Scene {
     this.hurtOverlay.setDisplaySize(width, height);
     this.sky?.setSize(width, height);
     this.phaseText?.setX(width - 16);
-    this.fpsText?.setPosition(width - 16, 82);
+    this.fpsText?.setPosition(width - 16, 150);
   }
 
   /** Окно изменило размер: подгоняем камеру и экранные слои. */
@@ -517,7 +527,7 @@ export class GameScene extends Phaser.Scene {
       this.fpsText = null;
       return;
     }
-    this.fpsText = this.add.text(viewWidth(this) - 16, 82, '', {
+    this.fpsText = this.add.text(viewWidth(this) - 16, 150, '', {
       fontFamily: 'monospace', fontSize: '14px', color: '#9cffd6', backgroundColor: '#1a1020', padding: { x: 6, y: 3 },
     }).setOrigin(1, 0).setScrollFactor(0).setDepth(C.DEPTH.modal + 5);
   }
@@ -1010,6 +1020,7 @@ export class GameScene extends Phaser.Scene {
       run: this.run,
       stamina: this.player.stamina,
       progress: Phaser.Math.Clamp(1 - (this.player.y - C.EXIT_Y) / (this.plan.length - 130 - C.EXIT_Y), 0, 1),
+      combo: { count: this.combo, mul: this.comboMul(), left: this.comboTimer / C.COMBO_WINDOW },
       boss: this.boss && this.arenaLocked && !this.boss.dead
         ? { name: this.boss.boss?.name ?? '', hp: this.boss.hp, maxHp: this.boss.maxHp, stunned: isBossStunned(this.boss) }
         : null,
@@ -1018,6 +1029,10 @@ export class GameScene extends Phaser.Scene {
 
   private step(dt: number): void {
     this.levelTime += dt;
+    if (this.combo > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) this.combo = 0;
+    }
     this.run.stats.time += dt;
     this.updatePlayer(dt);
     this.updateCamera(dt);
@@ -1154,6 +1169,7 @@ export class GameScene extends Phaser.Scene {
     sfx.levelUp();
     this.sparks.particleTint = 0xffd23f;
     this.sparks.explode(18, c.x, c.y - 24);
+    this.addScore(C.SCORE_CACHE);
     const xp = this.run.xpNeeded * C.CACHE_XP;
     for (let i = 0; i < 10; i++) this.spawnOrb(c.x, c.y - 20, xp / 10);
     const heal = Math.round(Math.min(this.run.maxHp - this.run.hp, this.run.maxHp * C.CACHE_HEAL));
@@ -1432,6 +1448,7 @@ export class GameScene extends Phaser.Scene {
     this.hurtFlash = 0.85;
     this.hitstop = Math.max(this.hitstop, 0.06);
     if (dmg > 0) this.popText(p.x, p.y - 44, `-${dmg}`, '#ff4f5f', 22);
+    if (dmg > 0) this.breakCombo();
     if (this.run.hp <= 0 && !this.trySecondWind()) this.die();
   }
 
@@ -2194,8 +2211,9 @@ export class GameScene extends Phaser.Scene {
     });
     e.shadow.destroy();
 
+    const xpMul = e.kind === 'dummy' ? 1 : this.registerKill(e);
     const orbCount = Math.min(14, Math.ceil(e.xp / 2));
-    for (let i = 0; i < orbCount; i++) this.spawnOrb(e.x, e.y, e.xp / orbCount);
+    for (let i = 0; i < orbCount; i++) this.spawnOrb(e.x, e.y, (e.xp * xpMul) / orbCount);
 
     sfx.kill();
 
@@ -2221,6 +2239,64 @@ export class GameScene extends Phaser.Scene {
     if (e.kind === 'bud' && this.boss && !this.boss.dead && !this.enemies.some((o) => !o.dead && o.kind === 'bud')) {
       stunBoss(this.boss, this.world, TUNING.bosses.sundew.budsStun, 'buds');
     }
+  }
+
+  // ===========================================================================
+  // Счёт и серия убийств
+  // ===========================================================================
+
+  private comboTier(count = this.combo): number {
+    let tier = 0;
+    C.COMBO_TIERS.forEach((t, i) => { if (count >= t.at) tier = i; });
+    return tier;
+  }
+
+  private comboMul(): number {
+    return C.COMBO_TIERS[this.comboTier()].mul;
+  }
+
+  /** Убийство продлевает серию и приносит очки × множитель. Возвращает множитель опыта. */
+  private registerKill(e: Enemy): number {
+    const before = this.comboTier();
+    this.combo += 1;
+    this.comboTimer = C.COMBO_WINDOW;
+    this.run.stats.bestCombo = Math.max(this.run.stats.bestCombo, this.combo);
+    const tier = this.comboTier();
+    const mul = this.comboMul();
+    if (tier > before) {
+      sfx.comboUp(tier);
+      this.popText(this.player.x, this.player.y - 70, `×${mul}!`, tier >= 3 ? '#ff6a5a' : '#ffd23f', 26 + tier * 3);
+    }
+    this.addScore(e.xp * C.SCORE_PER_XP * mul);
+    return 1 + (mul - 1) * C.COMBO_XP_SHARE;
+  }
+
+  private breakCombo(): void {
+    if (this.combo >= C.COMBO_TIERS[1].at) {
+      sfx.comboBreak();
+      this.popText(this.player.x, this.player.y - 70, 'серия прервана', '#c8b8c8', 16);
+    }
+    this.combo = 0;
+    this.comboTimer = 0;
+  }
+
+  private addScore(points: number): void {
+    this.run.score += Math.round(points);
+    this.hud.pulseScore();
+  }
+
+  /** Итоги уровня у флага: за прохождение, без урона и за скорость. */
+  private levelBonus(): void {
+    if (this.plan.isTutorial) return;
+    const noHit = this.run.stats.damageTaken === this.levelStartDamage;
+    const par = (this.plan.length / C.PLAYER_BASE_SPEED) * C.PAR_TIME_MUL;
+    const fast = this.plan.isBoss ? 0 : Math.max(0, Math.round(par - this.levelTime)) * C.SCORE_PER_SECOND;
+    const total = C.SCORE_LEVEL + (noHit ? C.SCORE_NO_HIT : 0) + fast;
+    this.addScore(total);
+    const parts = [`${Math.round(this.levelTime)} с`];
+    if (noHit) parts.push(`без урона +${C.SCORE_NO_HIT}`);
+    if (fast > 0) parts.push(`скорость +${fast}`);
+    this.showBanner(`+${total}`, parts.join(' · '));
   }
 
   // ===========================================================================
@@ -2285,6 +2361,7 @@ export class GameScene extends Phaser.Scene {
     const count = 4 + chase.streak * 2;
     for (let i = 0; i < count; i++) this.spawnOrb(p.x, p.y - 30, xp / count);
     sfx.waveClear(chase.streak);
+    this.addScore(C.SCORE_WAVE * chase.streak);
     this.sparks.particleTint = chase.edgeColor;
     this.sparks.explode(10 + chase.streak * 4, p.x, p.y - 20);
     const title = chase.streak >= C.CHASE_MAX_STREAK ? 'Неуловимый!' : 'Волна позади!';
@@ -2580,6 +2657,7 @@ export class GameScene extends Phaser.Scene {
 
   private onBossDefeated(boss: Enemy): void {
     this.bossFx?.clear();
+    this.addScore(C.SCORE_BOSS * this.comboMul());
     this.lava?.destroy();
     this.lava = null;
     this.run.stats.bosses += 1;
@@ -2638,6 +2716,7 @@ export class GameScene extends Phaser.Scene {
     this.mode = 'exit';
     this.exitTimer = 0;
     this.chase?.hideHud();
+    this.levelBonus();
     sfx.gateOpen();
     const colors = [0xff5a4a, 0xffd23f, 0x3fe0a8, 0x7fb8ff, 0xff7fbf];
     colors.forEach((c, i) => {
@@ -2688,6 +2767,8 @@ export class GameScene extends Phaser.Scene {
     this.mode = 'dead';
     const p = this.player;
     this.chase?.hideHud();
+    const record = submitScore(this.run.score);
+    const scoreLine = record ? `Счёт ${Math.round(this.run.score)} — новый рекорд!` : `Счёт ${Math.round(this.run.score)} · рекорд ${loadBestScore()}`;
     // Есть чекпоинт — сразу сохраняем забег с него: даже если закрыть игру, "Продолжить" начнёт оттуда.
     const respawn = respawnFromCheckpoint(this.run);
     if (respawn) saveRun(respawn);
@@ -2709,13 +2790,13 @@ export class GameScene extends Phaser.Scene {
         this.scene.restart({ run: newRun(this.run.season) });
       };
       if (!respawn) {
-        this.showPanel('Экспедиция окончена', `${where}\nСезон «${season.name}» · врагов повержено: ${this.run.kills}`, 'Заново', fresh);
+        this.showPanel('Экспедиция окончена', `${where}\n${scoreLine}`, 'Заново', fresh);
         return;
       }
       const from = planLevel(respawn.season, respawn.level, respawn.seed);
       this.showPanel(
         'Ты пал',
-        `${where}\nЧекпоинт: ${from.biome.name}, уровень ${respawn.level} — с тем же билдом и полным здоровьем`,
+        `${where} · ${scoreLine}\nЧекпоинт: ${from.biome.name}, уровень ${respawn.level} — тот же билд, полное здоровье`,
         'С чекпоинта',
         () => this.scene.restart({ run: respawn }),
         { label: 'N — новый забег', key: 'KeyN', onAction: fresh },
@@ -2739,6 +2820,7 @@ export class GameScene extends Phaser.Scene {
   private startEnding(): void {
     this.mode = 'ending';
     this.climbing = false;
+    submitScore(this.run.score);
     clearRun();
     sfx.victory();
     const p = this.player;

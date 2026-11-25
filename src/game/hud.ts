@@ -13,6 +13,8 @@ export interface HudInfo {
   stamina: number;
   progress: number;
   boss: { name: string; hp: number; maxHp: number; stunned: boolean } | null;
+  /** Серия убийств: сколько, множитель и сколько осталось до обрыва (0..1). */
+  combo: { count: number; mul: number; left: number };
 }
 
 /** Интерфейс поверх игры: здоровье, выносливость, опыт, прогресс уровня, босс. */
@@ -22,6 +24,11 @@ export class Hud {
   private levelText: Phaser.GameObjects.Text;
   private bossText: Phaser.GameObjects.Text;
   private abilityText: Phaser.GameObjects.Text;
+  private scoreText: Phaser.GameObjects.Text;
+  private comboText: Phaser.GameObjects.Text;
+  private shownScore = -1;
+  private scorePulse = 0;
+  private shownCombo = -1;
   private shownHp = -1;
   private hpGhost = 1;
   private xpPulse = 0;
@@ -46,6 +53,12 @@ export class Hud {
     this.levelText.setText(level === 0 ? 'Обучение' : `${biomeName} · ${level}/${LEVELS_PER_SEASON}`);
     this.bossText = text(0, 50, 18, '#ffe0a0').setOrigin(0.5, 0).setVisible(false);
     this.abilityText = text(16, 62, 18, '#fff6d0');
+    this.scoreText = text(0, 82, 20, '#fff3c4').setOrigin(1, 0);
+    this.comboText = text(0, 108, 18, '#ffd23f').setOrigin(1, 0);
+  }
+
+  pulseScore(): void {
+    this.scorePulse = 1;
   }
 
   pulseXp(): void {
@@ -93,6 +106,28 @@ export class Hud {
 
     this.drawBoss(info, width);
     this.drawAbilities(run);
+    this.drawScore(info, width, dt);
+  }
+
+  /** Счёт справа сверху и под ним серия убийств с убывающей полоской. */
+  private drawScore(info: HudInfo, width: number, dt: number): void {
+    const score = Math.round(info.run.score);
+    if (score !== this.shownScore) {
+      this.shownScore = score;
+      this.scoreText.setText(score.toLocaleString('ru-RU'));
+    }
+    this.scorePulse = Math.max(0, this.scorePulse - dt * 4);
+    this.scoreText.setX(width - 16).setScale(1 + this.scorePulse * 0.15);
+
+    const { count, mul, left } = info.combo;
+    this.comboText.setX(width - 16).setVisible(count >= 2);
+    if (count < 2) return;
+    if (count !== this.shownCombo) {
+      this.shownCombo = count;
+      this.comboText.setText(mul > 1 ? `серия ${count} · ×${mul}` : `серия ${count}`);
+      this.comboText.setColor(mul >= 3 ? '#ff6a5a' : mul >= 2 ? '#ffb03f' : mul > 1 ? '#ffd23f' : '#fff6d0');
+    }
+    this.bar(width - 136, 134, 120, 5, left, mul >= 2 ? 0xffb03f : 0xffd23f);
   }
 
   private drawBoss(info: HudInfo, screenW: number): void {
