@@ -1,16 +1,13 @@
-import { BOSS_ATTEMPTS_KEY, METRIKA_ID, PLAYER_ID_KEY, TUTORIAL_RESULT_KEY } from './constants';
+import { BOSS_ATTEMPTS_KEY, GAME_VERSION, METRIKA_ID, PLAYER_ID_KEY, TUTORIAL_RESULT_KEY } from './constants';
 import { isTouchDevice } from './view';
 
 /** Дата сборки — подставляет Vite (vite.config.ts). */
 declare const __BUILD__: string;
 
-declare global {
-  interface Window {
-    ym?: (id: number, method: string, ...args: unknown[]) => void;
-  }
-}
-
-type Params = Record<string, string | number | boolean | string[] | null>;
+type Value = string | number | boolean;
+/** Списки (например, предложенные карточки) — можно передать массивом, уйдут строкой через запятую. */
+type Params = Record<string, Value | string[] | null>;
+type Metrika = (id: number, method: 'reachGoal', goal: string, params: Record<string, Value>) => void;
 export type TutorialResult = 'completed' | 'skipped';
 
 function randomId(): string {
@@ -57,20 +54,33 @@ export function saveTutorialResult(result: TutorialResult): void {
   writeStorage(TUTORIAL_RESULT_KEY, result);
 }
 
+/** Плоские параметры: null выкидываем, массивы склеиваем в строку. */
+function flatten(params: Params): Record<string, Value> {
+  const out: Record<string, Value> = {};
+  for (const [key, v] of Object.entries(params)) {
+    if (v === null) continue;
+    out[key] = Array.isArray(v) ? v.join(',') : v;
+  }
+  return out;
+}
+
 /**
- * Отправляет событие целью в Яндекс Метрику: идентификатор цели = имя события,
- * параметры уходят в параметры визита, вложенными под именем события.
+ * Отправляет событие целью в Яндекс Метрику: идентификатор цели = имя события.
+ * К параметрам события добавляются общие поля: время, версия, id игрока, сессии и забега.
  */
 export function track(event: string, params: Params = {}): void {
-  const payload = {
+  const data = flatten({
     ...params,
-    player_id: playerId, session_id: sessionId, run_id: runId, build: __BUILD__, device,
-  };
-  if (import.meta.env.DEV) console.debug('[metrics]', event, payload);
+    event, ts: Date.now(), game_version: GAME_VERSION, build: __BUILD__,
+    player_id: playerId, session_id: sessionId, run_id: runId, device,
+  });
+  if (import.meta.env.DEV) console.log('[analytics]', event, data);
+  const ym = (window as Window & { ym?: Metrika }).ym;
+  if (typeof ym !== 'function') return;
   try {
-    window.ym?.(METRIKA_ID, 'reachGoal', event, { [event]: payload });
-  } catch {
-    // Метрика заблокирована или не загрузилась — игре это не мешает.
+    ym(METRIKA_ID, 'reachGoal', event, data);
+  } catch (error) {
+    console.warn('Analytics error', error);
   }
 }
 

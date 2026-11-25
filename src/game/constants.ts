@@ -467,6 +467,8 @@ export const CULL_MARGIN = 220;
 
 /** Метрики: номер счётчика Яндекс Метрики (тот же, что в index.html) и где хранятся анонимные id. */
 export const METRIKA_ID = 114661724;
+/** Версия игры в метриках (game_version): поднимай при заметных изменениях баланса. */
+export const GAME_VERSION = '1.0.0';
 export const PLAYER_ID_KEY = 'summit-shot-player-id';
 /** Итог обучения этого игрока ('completed' | 'skipped') — группа для сравнения в метриках. */
 export const TUTORIAL_RESULT_KEY = 'summit-shot-tutorial-result';
