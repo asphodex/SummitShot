@@ -25,9 +25,11 @@ export interface TutorialHost {
   removeDummy(e: Enemy): void;
   fireShot(x: number, y: number, angle: number, speed: number): void;
   skip(): void;
+  /** Шаг выполнен — для метрик. */
+  stepDone(step: StepId, index: number): void;
 }
 
-type StepId = 'shoot' | 'aim' | 'roll' | 'crouch' | 'rollBeam' | 'exit';
+export type StepId = 'shoot' | 'aim' | 'roll' | 'crouch' | 'rollBeam' | 'exit';
 
 type Step = { id: StepId; text: string };
 
@@ -93,6 +95,11 @@ export class Tutorial {
     this.marker = scene.add.image(0, 0, 'ring').setTint(0xffd23f).setVisible(false).setDepth(DEPTH.pool + 1);
     scene.tweens.add({ targets: this.marker, alpha: 0.35, duration: 450, yoyo: true, repeat: -1 });
     this.next();
+  }
+
+  /** Текущий шаг — на нём игрок мог пропустить обучение. */
+  get currentStep(): StepId {
+    return this.step;
   }
 
   private get step(): StepId {
@@ -187,6 +194,7 @@ export class Tutorial {
   private complete(): void {
     if (this.advancing) return;
     this.advancing = true;
+    this.host.stepDone(this.step, this.index);
     sfx.pick();
     this.prompt.setText('✓ Получилось!').setColor('#9cffd6');
     const scene = this.host.scene;
