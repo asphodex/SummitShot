@@ -1,4 +1,4 @@
-import { METRIKA_ID, PLAYER_ID_KEY, TUTORIAL_RESULT_KEY } from './constants';
+import { BOSS_ATTEMPTS_KEY, METRIKA_ID, PLAYER_ID_KEY, TUTORIAL_RESULT_KEY } from './constants';
 import { isTouchDevice } from './view';
 
 /** Дата сборки — подставляет Vite (vite.config.ts). */
@@ -43,10 +43,6 @@ const device = isTouchDevice() ? 'touch' : 'desktop';
 let runId: string | null = null;
 /** Где сейчас игрок: нужно для session_end, когда вкладку закрывают посреди уровня. */
 let where: { level: number; kind: string; startedAt: number } | null = null;
-
-export function setRun(id: string): void {
-  runId = id;
-}
 
 export function setLevel(level: number, kind: string): void {
   where = { level, kind, startedAt: performance.now() };
@@ -93,4 +89,25 @@ export function startSession(): void {
       time_in_level_s: where ? Math.round((performance.now() - where.startedAt) / 1000) : null,
     });
   });
+}
+
+/** Номер попытки игрока на этом боссе (считаем по всем забегам на этом устройстве). */
+export function bossAttempt(bossId: string): number {
+  let counts: Record<string, number> = {};
+  try {
+    counts = JSON.parse(readStorage(BOSS_ATTEMPTS_KEY) ?? '{}') as Record<string, number>;
+  } catch {
+    counts = {};
+  }
+  const n = (Number(counts[bossId]) || 0) + 1;
+  counts[bossId] = n;
+  writeStorage(BOSS_ATTEMPTS_KEY, JSON.stringify(counts));
+  return n;
+}
+
+/** Новый забег (или продолжение после перезапуска игры) — run_start; возврат на чекпоинт тот же забег. */
+export function enterRun(id: string, params: Params): void {
+  if (runId === id) return;
+  runId = id;
+  track('run_start', params);
 }

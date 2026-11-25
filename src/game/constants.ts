@@ -472,3 +472,5 @@ export const PLAYER_ID_KEY = 'summit-shot-player-id';
 export const TUTORIAL_RESULT_KEY = 'summit-shot-tutorial-result';
 /** Нажатие пробела короче этого (с) — «тык», длиннее — «зажатие». */
 export const SPACE_TAP_MAX = 0.25;
+/** Сколько раз игрок начинал бой с каждым боссом (для метрики attempt). */
+export const BOSS_ATTEMPTS_KEY = 'summit-shot-boss-attempts';

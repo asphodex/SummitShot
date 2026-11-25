@@ -101,6 +101,11 @@ export class Chase {
     return Phaser.Math.Linear(range[0], range[1], this.progress);
   }
 
+  /** Какая стихия (tide, flood…) — для метрик. */
+  get hazard(): string {
+    return this.style.hazard;
+  }
+
   /** Профиль стихии: множители скорости и длительностей. */
   get profile(): (typeof TUNING.chase.hazards)[keyof typeof TUNING.chase.hazards] {
     return TUNING.chase.hazards[this.style.hazard];

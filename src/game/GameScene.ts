@@ -4,6 +4,7 @@ import { Chase } from './chase';
 import { LavaFlood } from './lavaflood';
 import { Terrain } from './terrain';
 import { showChoice } from './choice';
+import { bossAttempt, enterRun, setLevel, track, tutorialGroup } from './metrics';
 import { bossDamageMul, bossDeflects, bossHpMul, isBossStunned, stunBoss } from './bosses';
 import {
   ENEMY_DEFS,
@@ -78,6 +79,8 @@ interface Shot {
   high: boolean; damage: number; life: number; sprite: Img; shadow: Img;
   /** Уже засчитан как уклонение (для статистики). */
   dodged: boolean;
+  /** Кто выпустил — для причины смерти в метриках. */
+  cause: string;
 }
 
 interface Orb {
@@ -96,7 +99,7 @@ interface Swallow {
   docked: boolean;
 }
 
-interface Blast { x: number; y: number; r: number; timer: number; delay: number; ring: Img; fill: Img; power: number }
+interface Blast { x: number; y: number; r: number; timer: number; delay: number; ring: Img; fill: Img; power: number; cause: string }
 
 interface Player {
   x: number; y: number; vx: number; vy: number;
@@ -186,6 +189,13 @@ export class GameScene extends Phaser.Scene {
    */
   private uiCam: Phaser.Cameras.Scene2D.Camera | null = null;
   private levelTime = 0;
+  /** Для метрик: что было на старте уровня, кого игрок видел, от чего последний удар. */
+  private levelStart = { kills: 0, rolls: 0, score: 0 };
+  private seenEnemies = new Set<Enemy>();
+  private levelBestCombo = 0;
+  private lastHitCause = 'unknown';
+  private levelEnded = false;
+  private bossStuns = 0;
   /** Самая высокая точка, до которой игрок поднялся на этом уровне (в пикселях от старта). */
   private levelClimb = 0;
   /** Лазерные прицелы снайперов. */
@@ -283,6 +293,7 @@ export class GameScene extends Phaser.Scene {
     cam.fadeIn(450, 20, 10, 30);
     this.uiCam?.fadeIn(450, 20, 10, 30);
     this.showBanner();
+    this.trackLevelStart();
   }
 
   private resetState(): void {
@@ -307,6 +318,11 @@ export class GameScene extends Phaser.Scene {
     this.exitStarted = false;
     this.levelTime = 0;
     this.levelClimb = 0;
+    this.seenEnemies.clear();
+    this.levelBestCombo = 0;
+    this.lastHitCause = 'unknown';
+    this.levelEnded = false;
+    this.bossStuns = 0;
     this.pauseParts = null;
     this.orbitHitAt.clear();
     this.thornsHitAt.clear();
@@ -938,7 +954,7 @@ export class GameScene extends Phaser.Scene {
     lava.update(dt);
     lava.draw();
     const p = this.player;
-    if (!lava.isSafe(p.x, p.y)) this.hurtPlayer(Math.round(this.run.maxHp * TUNING.bosses.lava.hit));
+    if (!lava.isSafe(p.x, p.y)) this.hurtPlayer(Math.round(this.run.maxHp * TUNING.bosses.lava.hit), 'lava');
     if (lava.risen && !lava.isSafe(p.x, p.y) && Math.random() < 0.3) {
       this.chunks.particleTint = 0xff7a2f;
       this.chunks.emitParticleAt(p.x, p.y, 1);
@@ -1124,7 +1140,7 @@ export class GameScene extends Phaser.Scene {
       p.vx += (move.x * speed - p.vx) * k;
       p.vy += (move.y * speed - p.vy) * k;
 
-      if (pool && this.plan.biome.poolHurts) this.hurtPlayer(C.LAVA_DPS * 0.4);
+      if (pool && this.plan.biome.poolHurts) this.hurtPlayer(C.LAVA_DPS * 0.4, 'pool');
 
       if (p.staminaDelay <= 0) {
         const regen = p.crouch ? C.STAMINA_REGEN_CROUCH : C.STAMINA_REGEN;
@@ -1192,7 +1208,7 @@ export class GameScene extends Phaser.Scene {
     const p = this.player;
     const cam = this.cameras.main;
     this.terrain.updateTraps(dt, p.x, p.y, cam.scrollY, cam.scrollY + this.worldViewH(), (x, y, r, d) => this.spawnBlast(x, y, r, d));
-    if (this.terrain.spikeUpAt(p.x, p.y)) this.hurtPlayer(Math.round(this.run.maxHp * C.SPIKE_HIT));
+    if (this.terrain.spikeUpAt(p.x, p.y)) this.hurtPlayer(Math.round(this.run.maxHp * C.SPIKE_HIT), 'spikes');
     this.spikeEnemies();
     for (const c of this.caches) {
       if (!c.open && Math.hypot(c.x - p.x, c.y - p.y) < 34) this.openCache(c);
@@ -1246,7 +1262,7 @@ export class GameScene extends Phaser.Scene {
     p.vy = 160;
     this.dust.explode(10, p.x, p.y);
     this.popText(p.x, p.y - 50, 'Сорвался!', '#ffb0a0', 20);
-    this.hurtPlayer(Math.round(this.run.maxHp * C.CLIMB_FALL_HIT));
+    this.hurtPlayer(Math.round(this.run.maxHp * C.CLIMB_FALL_HIT), 'fall');
   }
 
   private tryRoll(mx: number, my: number): void {
@@ -1505,10 +1521,11 @@ export class GameScene extends Phaser.Scene {
     cam.scrollY += (target - cam.scrollY) * Math.min(1, dt * 8);
   }
 
-  private hurtPlayer(amount: number, fromX?: number, fromY?: number): void {
+  private hurtPlayer(amount: number, cause: string, fromX?: number, fromY?: number): void {
     const p = this.player;
     if (p.roll > 0 || p.invuln > 0 || this.mode !== 'play') return;
     if (this.tryShieldBlock()) return;
+    this.lastHitCause = cause;
     // В обучении попадания только показываются — здоровье не тратится.
     const dmg = this.tutorial ? 0 : Math.round(amount * (this.has('shelter') && p.crouch ? C.SHELTER_DAMAGE_MUL : 1));
     this.run.hp -= dmg;
@@ -1978,6 +1995,7 @@ export class GameScene extends Phaser.Scene {
 
     for (const e of this.enemies) {
       if (e.dead) continue;
+      if (e.kind !== 'boss' && this.isOnScreen(e.y)) this.seenEnemies.add(e);
       if (!e.awake) {
         if (e.kind !== 'boss' && this.levelTime > C.START_GRACE && e.y > cam.scrollY + C.WAKE_INSET && e.y < cam.scrollY + this.worldViewH()
           && this.enemySees(e)) this.wake(e);
@@ -2018,7 +2036,7 @@ export class GameScene extends Phaser.Scene {
       const canBite = e.damage > 0 && e.hop < 8 && !isHidden(e) && !isBossStunned(e);
       if (canBite && Math.abs(e.x - p.x) < reach && Math.abs(e.y - p.y) < reach && Math.hypot(e.x - p.x, e.y - p.y) < reach) {
         this.applyThorns(e);
-        this.hurtPlayer(e.damage * power, e.x, e.y);
+        this.hurtPlayer(e.damage * power, this.causeOf(e), e.x, e.y);
       }
       this.syncEnemy(e, dt);
     }
@@ -2242,6 +2260,7 @@ export class GameScene extends Phaser.Scene {
     const text = { flip: 'Перевернулся!', wall: 'Оглушён!', rest: 'Выдохся!', buds: 'Бутоны сбиты!', pillar: 'Лёд вдребезги!', stuck: 'Застрял!' }[reason];
     this.popText(e.x, e.y - e.radius * 1.9, text, '#ffe066', 26);
     sfx.stun();
+    this.bossStuns += 1;
     this.sparks.particleTint = 0xffe066;
     this.sparks.explode(16, e.x, e.y - e.radius);
   }
@@ -2392,6 +2411,7 @@ export class GameScene extends Phaser.Scene {
     this.combo += 1;
     this.comboTimer = C.COMBO_WINDOW;
     this.run.stats.bestCombo = Math.max(this.run.stats.bestCombo, this.combo);
+    this.levelBestCombo = Math.max(this.levelBestCombo, this.combo);
     const tier = this.comboTier();
     const mul = this.comboMul();
     if (tier > before) {
@@ -2416,11 +2436,100 @@ export class GameScene extends Phaser.Scene {
     this.hud.pulseScore();
   }
 
+  // ===========================================================================
+  // Метрики (события уходят в Яндекс Метрику, см. metrics.ts и EVENTS.md)
+  // ===========================================================================
+
+  private levelKind(): string {
+    const p = this.plan;
+    return p.isTutorial ? 'tutorial' : p.isBoss ? 'boss' : p.isChase ? 'chase' : 'normal';
+  }
+
+  private parTime(): number {
+    return (this.plan.length / C.PLAYER_BASE_SPEED) * C.PAR_TIME_MUL;
+  }
+
+  /** Причина урона: враг по виду, босс по имени. */
+  private causeOf(e: Enemy | null): string {
+    if (!e) return 'unknown';
+    return e.kind === 'boss' ? `boss:${e.boss?.id ?? 'boss'}` : `enemy:${e.kind}`;
+  }
+
+  private trackLevelStart(): void {
+    const run = this.run;
+    enterRun(run.seed, {
+      start_level: run.level,
+      resumed: run.stats.time > 0,
+      from_checkpoint: run.stats.deaths > 0,
+      tutorial: tutorialGroup(),
+    });
+    this.levelStart = { kills: run.kills, rolls: run.stats.rolls, score: run.score };
+    setLevel(run.level, this.levelKind());
+    track('level_start', {
+      level: run.level, biome: this.plan.biome.name, kind: this.levelKind(),
+      enemies_total: this.plan.enemyCount, par_time_s: Math.round(this.parTime()),
+    });
+  }
+
+  /** Один раз за уровень: прошёл, умер или вышел через паузу. */
+  private trackLevelEnd(result: 'cleared' | 'died' | 'quit'): void {
+    if (this.levelEnded) return;
+    this.levelEnded = true;
+    const run = this.run;
+    const seen = [...this.seenEnemies];
+    const others = this.enemies.filter((e) => e.kind !== 'boss');
+    track('level_end', {
+      level: run.level, kind: this.levelKind(), result,
+      duration_s: Math.round(this.levelTime),
+      enemies_total: others.length,
+      enemies_seen: seen.length,
+      enemies_killed: run.kills - this.levelStart.kills,
+      enemies_bypassed: seen.filter((e) => !e.dead).length,
+      damage_taken: run.stats.damageTaken - this.levelStartDamage,
+      hp_left_pct: Math.max(0, Math.round((run.hp / run.maxHp) * 100)),
+      rolls: run.stats.rolls - this.levelStart.rolls,
+      score_gained: Math.round(run.score - this.levelStart.score),
+      best_combo: this.levelBestCombo,
+    });
+  }
+
+  private trackBossEnd(result: 'win' | 'death', mastery: string): void {
+    const boss = this.boss;
+    if (!boss || !this.arenaLocked) return;
+    track('boss_end', {
+      boss_id: boss.boss?.id ?? 'boss', result,
+      duration_s: Math.round(this.levelTime - this.bossStartTime),
+      stuns: this.bossStuns,
+      boss_hp_left_pct: boss.dead ? 0 : Math.round((boss.hp / boss.maxHp) * 100),
+      mastery,
+    });
+  }
+
+  private trackRunEnd(result: 'victory' | 'death'): void {
+    const run = this.run;
+    track('run_end', {
+      result, max_level: run.level, bosses_beaten: run.stats.bosses,
+      score: Math.round(run.score), total_time_s: Math.round(run.stats.time), deaths: run.stats.deaths,
+    });
+  }
+
+  private trackDeath(): void {
+    const run = this.run;
+    track('death', {
+      level: run.level, kind: this.levelKind(), cause: this.lastHitCause,
+      progress_pct: Math.min(100, Math.round((this.levelClimb / this.plan.length) * 100)),
+      time_in_level_s: Math.round(this.levelTime),
+    });
+    if (this.boss && !this.boss.dead) this.trackBossEnd('death', 'none');
+    this.trackLevelEnd('died');
+    if (!run.checkpoint) this.trackRunEnd('death');
+  }
+
   /** Бонус у флага: за прохождение, без урона и за скорость — молча, только счёт в углу вспыхивает. */
   private levelBonus(): void {
     if (this.plan.isTutorial) return;
     const noHit = this.run.stats.damageTaken === this.levelStartDamage;
-    const par = (this.plan.length / C.PLAYER_BASE_SPEED) * C.PAR_TIME_MUL;
+    const par = this.parTime();
     const fast = this.plan.isBoss ? 0 : Math.max(0, Math.round(par - this.levelTime)) * C.SCORE_PER_SECOND;
     const total = C.SCORE_LEVEL + (noHit ? C.SCORE_NO_HIT : 0) + fast;
     this.addScore(total);
@@ -2450,7 +2559,7 @@ export class GameScene extends Phaser.Scene {
     if (p.y > chase.surfaceAt(p.x) - 4) {
       // Перекат сквозь кромку — честный уход от удара, серия не сбрасывается.
       if (p.roll <= 0) chase.touched = true;
-      this.hurtPlayer(Math.round(this.run.maxHp * TUNING.chase.hit), p.x, p.y + 60);
+      this.hurtPlayer(Math.round(this.run.maxHp * TUNING.chase.hit), `chase:${chase.hazard}`, p.x, p.y + 60);
     }
     this.drownInChase(chase);
     chase.draw(camBottom);
@@ -2533,7 +2642,7 @@ export class GameScene extends Phaser.Scene {
       high,
       damage: Math.round((high ? 14 : 10) * this.damageScale() * this.shooterStrength()),
       life: SHOT_LIFETIME,
-      sprite, shadow, dodged: false,
+      sprite, shadow, dodged: false, cause: this.causeOf(this.shooter),
     });
     if (this.time.now - this.lastShotSfx > 70) {
       this.lastShotSfx = this.time.now;
@@ -2561,7 +2670,7 @@ export class GameScene extends Phaser.Scene {
       if (Math.hypot(s.x - p.x, s.y - p.y) < pr + C.ENEMY_SHOT_RADIUS) {
         const ducked = s.high && p.crouch;
         if (!ducked && p.roll <= 0 && p.invuln <= 0) {
-          this.hurtPlayer(s.damage, s.x, s.y);
+          this.hurtPlayer(s.damage, s.cause, s.x, s.y);
           s.life = 0;
           continue;
         }
@@ -2597,7 +2706,7 @@ export class GameScene extends Phaser.Scene {
   private spawnBlast(x: number, y: number, r: number, delay: number): void {
     const fill = this.add.image(x, y, 'disc').setTint(0xff3f3f).setScale(0).setDepth(C.DEPTH.pool + 1);
     const ring = this.add.image(x, y, 'ring').setTint(0xff3f3f).setScale((r * 2) / 128).setDepth(C.DEPTH.pool + 1).setAlpha(0.8);
-    this.blasts.push({ x, y, r, timer: delay, delay, ring, fill, power: this.shooterStrength() });
+    this.blasts.push({ x, y, r, timer: delay, delay, ring, fill, power: this.shooterStrength(), cause: this.causeOf(this.shooter) });
     sfx.telegraph();
   }
 
@@ -2615,7 +2724,7 @@ export class GameScene extends Phaser.Scene {
       this.chunks.explode(16, b.x, b.y);
       this.dust.explode(10, b.x, b.y);
       if (Math.hypot(p.x - b.x, p.y - b.y) < b.r + C.PLAYER_RADIUS) {
-        this.hurtPlayer(Math.round(20 * this.damageScale() * b.power), b.x, b.y);
+        this.hurtPlayer(Math.round(20 * this.damageScale() * b.power), b.cause, b.x, b.y);
       }
     }
     this.blasts = this.blasts.filter((b) => {
@@ -2779,6 +2888,11 @@ export class GameScene extends Phaser.Scene {
       boss.awake = true;
       this.bossStartTime = this.levelTime;
       this.bossStartDamage = this.run.stats.damageTaken;
+      const bossId = boss.boss?.id ?? 'boss';
+      track('boss_start', {
+        boss_id: bossId, level: this.run.level, attempt: bossAttempt(bossId),
+        upgrades: [...this.run.upgrades, ...this.run.abilities], hp_pct: Math.round((this.run.hp / this.run.maxHp) * 100),
+      });
     });
   }
 
@@ -2789,6 +2903,8 @@ export class GameScene extends Phaser.Scene {
     this.lava = null;
     this.run.stats.bosses += 1;
     this.run.stats.bossTimes.push(Math.round(this.levelTime - this.bossStartTime));
+    const mastery = this.masteryBonus();
+    this.trackBossEnd('win', mastery === null ? 'none' : this.run.stats.damageTaken === this.bossStartDamage ? 'no_hit' : 'fast');
     this.hitstop = C.HITSTOP_BOSS_KILL;
     this.cameras.main.shake(900, 0.02 * C.BOSS_SHAKE_MUL);
     this.cameras.main.flash(300, 255, 240, 200);
@@ -2877,6 +2993,7 @@ export class GameScene extends Phaser.Scene {
   private finishLevel(): void {
     this.mode = 'exit';
     const run = this.run;
+    this.trackLevelEnd('cleared');
     if (this.plan.isTutorial) markTutorialDone();
     else run.stats.climb = this.totalClimb();
     run.level += 1;
@@ -2894,6 +3011,7 @@ export class GameScene extends Phaser.Scene {
     this.mode = 'dead';
     const p = this.player;
     this.chase?.hideHud();
+    this.trackDeath();
     const record = submitScore(this.run.score);
     const scoreLine = record ? `Счёт ${Math.round(this.run.score)} — новый рекорд!` : `Счёт ${Math.round(this.run.score)} · рекорд ${loadBestScore()}`;
     // Есть чекпоинт — сразу сохраняем забег с него: даже если закрыть игру, "Продолжить" начнёт оттуда.
@@ -2925,7 +3043,10 @@ export class GameScene extends Phaser.Scene {
         'Ты пал',
         `${where} · ${scoreLine}\nЧекпоинт: ${from.biome.name}, уровень ${respawn.level} — тот же билд, полное здоровье`,
         'С чекпоинта',
-        () => this.scene.restart({ run: respawn }),
+        () => {
+          track('checkpoint_respawn', { level: respawn.level, deaths_in_run: respawn.stats.deaths });
+          this.scene.restart({ run: respawn });
+        },
         { label: 'N — новый забег', key: 'KeyN', onAction: fresh },
       );
     });
@@ -2947,6 +3068,8 @@ export class GameScene extends Phaser.Scene {
   private startEnding(): void {
     this.mode = 'ending';
     this.climbing = false;
+    this.trackLevelEnd('cleared');
+    this.trackRunEnd('victory');
     submitScore(this.run.score);
     clearRun();
     sfx.victory();
@@ -3196,6 +3319,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private leavePause(next: () => void): void {
+    this.trackLevelEnd('quit');
     this.destroyPause();
     sfx.pick();
     next();
