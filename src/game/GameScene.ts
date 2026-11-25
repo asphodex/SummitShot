@@ -2316,7 +2316,7 @@ export class GameScene extends Phaser.Scene {
     this.hud.pulseScore();
   }
 
-  /** Итоги уровня у флага: за прохождение, без урона и за скорость. */
+  /** Бонус у флага: за прохождение, без урона и за скорость — молча, только счёт в углу вспыхивает. */
   private levelBonus(): void {
     if (this.plan.isTutorial) return;
     const noHit = this.run.stats.damageTaken === this.levelStartDamage;
@@ -2324,10 +2324,6 @@ export class GameScene extends Phaser.Scene {
     const fast = this.plan.isBoss ? 0 : Math.max(0, Math.round(par - this.levelTime)) * C.SCORE_PER_SECOND;
     const total = C.SCORE_LEVEL + (noHit ? C.SCORE_NO_HIT : 0) + fast;
     this.addScore(total);
-    const parts = [`${Math.round(this.levelTime)} с`];
-    if (noHit) parts.push(`без урона +${C.SCORE_NO_HIT}`);
-    if (fast > 0) parts.push(`скорость +${fast}`);
-    this.showBanner(`+${total}`, parts.join(' · '));
   }
 
   // ===========================================================================
