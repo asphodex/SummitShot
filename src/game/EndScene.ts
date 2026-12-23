@@ -15,10 +15,10 @@ const ENEMY_NAMES: Record<EnemyKind, string> = {
   gnat: 'Мошкара', healer: 'Шаман', sniper: 'Снайпер', dummy: 'Мишень', bud: 'Бутон росянки', egg: 'Яйцо скорпиона',
 };
 
-const TABS = ['Итоги', 'Враги', 'Билд'];
-const PANEL_TOP = 200;
+const TABS = ['Итоги', 'Враги', 'Усиления'];
+const PANEL_TOP = 202;
 const PANEL_H = 330;
-const PANEL_W = 820;
+const PANEL_W = 864;
 
 type Fixed = Phaser.GameObjects.GameObject & Phaser.GameObjects.Components.Visible;
 
@@ -31,15 +31,20 @@ export class EndScene extends Phaser.Scene {
   private tab = 0;
   private content: Phaser.GameObjects.GameObject[] = [];
   private tabButtons: Phaser.GameObjects.Text[] = [];
-  private uiButtons: Phaser.GameObjects.Text[] = [];
+  private uiButtons: Phaser.GameObjects.Container[] = [];
+  private tabHighlight!: Phaser.GameObjects.Graphics;
+
+  private get top(): number {
+    return PANEL_TOP + (viewHeight(this) - GAME_HEIGHT) / 2;
+  }
 
   constructor() {
     super('EndScene');
   }
 
-  init(data: { run: RunState }): void {
+  init(data: { run: RunState; tab?: number }): void {
     this.run = data.run;
-    this.tab = 0;
+    this.tab = data.tab ?? 0;
     this.content = [];
     this.tabButtons = [];
     this.uiButtons = [];
@@ -49,34 +54,46 @@ export class EndScene extends Phaser.Scene {
     setupView(this);
 
     // Окно изменило размер — пересобираем экран под новые пропорции.
-    const onResize = () => this.scene.restart();
+    const onResize = () => this.scene.restart({ run: this.run, tab: this.tab });
     this.scale.once(Phaser.Scale.Events.RESIZE, onResize);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scale.off(Phaser.Scale.Events.RESIZE, onResize));
     createCommonTextures(this);
     this.createBackdrop();
     this.cameras.main.fadeIn(900, 255, 246, 225);
 
+    const cx = viewWidth(this) / 2;
+    const top = this.top;
     const season = getSeason(this.run.season);
-    const title = this.add.text(viewWidth(this) / 2, 58, 'ВЕРШИНА ПОКОРЕНА!', {
-      fontFamily: FONT, fontSize: '50px', fontStyle: 'bold', color: '#fff6dc', stroke: '#1a1020', strokeThickness: 9,
-    }).setOrigin(0.5).setScale(0.5).setDepth(DEPTH.hud);
+    const title = this.add.text(cx, top - 125, 'Вершина покорена!', {
+      fontFamily: FONT, fontSize: '50px', fontStyle: 'bold', color: '#fff6dc', stroke: '#102c39', strokeThickness: 9,
+      shadow: { offsetY: 4, color: '#102c39', stroke: true, fill: true },
+    }).setOrigin(0.5).setScale(0.8).setDepth(DEPTH.hud);
     this.tweens.add({ targets: title, scale: 1, duration: 700, ease: 'Back.Out' });
-    this.add.text(viewWidth(this) / 2, 110, `Сезон «${season.name}» · ${LEVELS_PER_SEASON}/${LEVELS_PER_SEASON} уровней · герой спасён`, {
-      fontFamily: FONT, fontSize: '19px', fontStyle: 'bold', color: '#ffd8a0', stroke: '#1a1020', strokeThickness: 5,
+    this.add.text(cx, top - 81, `Сезон «${season.name}»  ·  Пройдено ${LEVELS_PER_SEASON} из ${LEVELS_PER_SEASON} уровней`, {
+      fontFamily: FONT, fontSize: '21px', fontStyle: 'bold', color: '#ffde8a', stroke: '#102c39', strokeThickness: 5,
     }).setOrigin(0.5).setDepth(DEPTH.hud);
 
+    const card = this.add.graphics().setDepth(DEPTH.world);
+    const left = cx - PANEL_W / 2;
+    card.fillStyle(0x081f2b).fillRoundedRect(left - 4, top - 59, PANEL_W + 8, PANEL_H + 70, 24);
+    card.fillStyle(0x123343).fillRoundedRect(left, top - 55, PANEL_W, PANEL_H + 55, 20);
+    card.lineStyle(3, 0xffce60).strokeRoundedRect(left, top - 55, PANEL_W, PANEL_H + 55, 20);
+    card.lineStyle(2, 0x416473).lineBetween(left + 15, top, left + PANEL_W - 15, top);
+    this.tabHighlight = this.add.graphics().setDepth(DEPTH.world + 1);
+    const tabWidth = PANEL_W / TABS.length;
+    this.tabHighlight.fillStyle(0xffce60).fillRoundedRect(-tabWidth / 2 + 9, -21, tabWidth - 18, 42, 13);
     TABS.forEach((name, i) => {
-      const t = this.add.text(viewWidth(this) / 2 + (i - 1) * 150, 160, name, {
-        fontFamily: FONT, fontSize: '20px', fontStyle: 'bold', color: '#1a1020', padding: { x: 18, y: 7 },
+      const t = this.add.text(cx + (i - 1) * tabWidth, top - 27, name, {
+        fontFamily: FONT, fontSize: '23px', fontStyle: 'bold', align: 'center',
+        fixedWidth: tabWidth - 8, fixedHeight: 50, padding: { top: 10 },
       }).setOrigin(0.5).setDepth(DEPTH.hud).setInteractive({ useHandCursor: true });
       t.on('pointerdown', () => this.showTab(i));
       this.tabButtons.push(t);
     });
-
     this.uiButtons = [
-      this.button(viewWidth(this) / 2 - 220, 'Поделиться', '#7fd8ff', () => this.share()),
-      this.button(viewWidth(this) / 2, 'Новый сезон', '#ffd23f', () => this.scene.start('GameScene', { run: newRun(this.run.season + 1) })),
-      this.button(viewWidth(this) / 2 + 220, 'В меню', '#f3ead6', () => this.scene.start('MenuScene')),
+      this.button(cx - 300, 'Поделиться', false, () => this.share()),
+      this.button(cx, 'Новый сезон', true, () => this.scene.start('GameScene', { run: newRun(this.run.season + 1) })),
+      this.button(cx + 300, 'В меню', false, () => this.scene.start('MenuScene')),
     ];
     this.add.text(16, viewHeight(this) - 22, GAME_TITLE, {
       fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: '#ffffff', stroke: '#1a1020', strokeThickness: 3,
@@ -88,7 +105,7 @@ export class EndScene extends Phaser.Scene {
       if (e.code === 'ArrowLeft') this.showTab((this.tab + TABS.length - 1) % TABS.length);
       if (e.code === 'ArrowRight') this.showTab((this.tab + 1) % TABS.length);
     });
-    this.showTab(0);
+    this.showTab(this.tab);
   }
 
   // --- Фон: рассвет над вулканом и улетающий вертолёт ----------------------------------
@@ -103,6 +120,20 @@ export class EndScene extends Phaser.Scene {
         g.addColorStop(1, '#ffe0a0');
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+        // Солнце и дальний хребет по краям карточки.
+        const sun = ctx.createRadialGradient(65, 406, 21, 65, 406, 94);
+        sun.addColorStop(0, '#fff3bb');
+        sun.addColorStop(0.02, '#ffdc8980');
+        sun.addColorStop(1, '#ffdc8900');
+        ctx.fillStyle = sun;
+        ctx.fillRect(0, 310, 165, 190);
+        ctx.fillStyle = '#ad6177';
+        ctx.beginPath();
+        ctx.moveTo(0, 384);
+        for (let x = 0; x <= GAME_WIDTH; x += 48) ctx.lineTo(x, 411 + 31 * Math.sin(x / 47) - 13 * Math.cos(x / 16));
+        ctx.lineTo(GAME_WIDTH, GAME_HEIGHT);
+        ctx.lineTo(0, GAME_HEIGHT);
+        ctx.fill();
         // Дальние горы и вулкан.
         ctx.fillStyle = '#7a4a6a';
         ctx.beginPath();
@@ -140,22 +171,29 @@ export class EndScene extends Phaser.Scene {
     }
 
     // Вертолёт с героем улетает к горизонту.
-    const heli = this.add.image(-120, 150, 'heli').setScale(0.45).setDepth(3);
-    const rotor = this.add.image(heli.x, heli.y, 'rotor').setScale(0.45).setAlpha(0.7).setDepth(3);
-    this.tweens.add({ targets: heli, x: viewWidth(this) + 140, y: 120, duration: 16000, repeat: -1 });
-    const spin = (_t: number, delta: number) => {
-      rotor.setPosition(heli.x - 13, heli.y - 17).setRotation(rotor.rotation + delta * 0.03);
-    };
+    const body = this.add.image(0, 0, 'heli');
+    const rotor = this.add.image(0, 0, 'rotor').setAlpha(0.8);
+    // В профиль диск винта виден под острым углом. Втулка движется вместе с корпусом.
+    const hub = this.add.container(-29, -39, [rotor]).setScale(1, 0.14);
+    const heli = this.add.container(viewWidth(this) + 70, this.top - 165, [body, hub]).setScale(0.42).setDepth(3);
+    this.tweens.add({ targets: heli, x: -70, y: this.top - 179, duration: 16000, repeat: -1 });
+    const spin = (_t: number, delta: number) => { rotor.rotation += delta * 0.03; };
     this.events.on(Phaser.Scenes.Events.UPDATE, spin);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.events.off(Phaser.Scenes.Events.UPDATE, spin));
-
-    this.add.rectangle(viewWidth(this) / 2, PANEL_TOP + PANEL_H / 2, PANEL_W, PANEL_H, 0x140a20, 0.72).setDepth(DEPTH.world);
   }
 
-  private button(x: number, label: string, color: string, onClick: () => void): Phaser.GameObjects.Text {
-    const b = this.add.text(x, viewHeight(this) - 58, label, {
-      fontFamily: FONT, fontSize: '22px', fontStyle: 'bold', color: '#1a1020', backgroundColor: color, padding: { x: 22, y: 10 },
-    }).setOrigin(0.5).setDepth(DEPTH.hud).setInteractive({ useHandCursor: true });
+  private button(x: number, label: string, primary: boolean, onClick: () => void): Phaser.GameObjects.Container {
+    const w = primary ? 300 : 260;
+    const plate = this.add.graphics();
+    plate.fillStyle(0x102535).fillRoundedRect(-w / 2 - 3, -33, w + 6, 70, 17);
+    plate.fillStyle(primary ? 0xd78033 : 0x173344).fillRoundedRect(-w / 2, -30, w, 64, 14);
+    plate.fillStyle(primary ? 0xffcf60 : 0x285365).fillRoundedRect(-w / 2, -30, w, 58, 14);
+    plate.lineStyle(2, primary ? 0xffedac : 0x679092).strokeRoundedRect(-w / 2 + 2, -28, w - 4, 54, 12);
+    const text = this.add.text(0, -2, label, {
+      fontFamily: FONT, fontSize: '24px', fontStyle: 'bold', color: primary ? '#342733' : '#fff3d4',
+    }).setOrigin(0.5);
+    const b = this.add.container(x, this.top + PANEL_H + 53, [plate, text])
+      .setSize(w, 64).setDepth(DEPTH.hud).setInteractive({ useHandCursor: true });
     b.on('pointerover', () => { b.setScale(1.06); sfx.select(); });
     b.on('pointerout', () => b.setScale(1));
     b.on('pointerdown', () => { sfx.pick(); onClick(); });
@@ -168,7 +206,9 @@ export class EndScene extends Phaser.Scene {
     this.tab = index;
     this.content.forEach((o) => o.destroy());
     this.content = [];
-    this.tabButtons.forEach((t, i) => t.setBackgroundColor(i === index ? '#ffd23f' : '#f3ead6').setScale(i === index ? 1.08 : 1));
+    const active = this.tabButtons[index];
+    this.tabHighlight.setPosition(active.x, active.y);
+    this.tabButtons.forEach((t, i) => t.setColor(i === index ? '#342733' : '#fff3d4'));
     if (index === 0) this.drawSummary();
     if (index === 1) this.drawEnemies();
     if (index === 2) this.drawBuild();
@@ -176,7 +216,7 @@ export class EndScene extends Phaser.Scene {
 
   private text(x: number, y: number, value: string, size: number, color = '#ffffff', originX = 0): Phaser.GameObjects.Text {
     const t = this.add.text(x, y, value, {
-      fontFamily: FONT, fontSize: `${size}px`, fontStyle: 'bold', color, stroke: '#1a1020', strokeThickness: 3,
+      fontFamily: FONT, fontSize: `${size}px`, fontStyle: 'bold', color,
     }).setOrigin(originX, 0).setDepth(DEPTH.hud);
     this.content.push(t);
     return t;
@@ -190,33 +230,44 @@ export class EndScene extends Phaser.Scene {
   private drawSummary(): void {
     const s = this.run.stats;
     const accuracy = s.arrows > 0 ? Math.round((s.hits / s.arrows) * 100) : 0;
-    const tiles: [string, string][] = [
-      ['Время в пути', formatTime(s.time)],
-      ['Врагов повержено', `${this.run.kills}`],
-      ['Урон нанесён', formatNumber(s.damageDealt)],
-      ['Урон получен', formatNumber(s.damageTaken)],
+    const cx = viewWidth(this) / 2;
+    const left = cx - PANEL_W / 2;
+    const top = this.top;
+    const bg = this.keep(this.add.graphics().setDepth(DEPTH.world + 1));
+    bg.fillStyle(0xfff3d9).fillRect(left + 2, top, PANEL_W - 4, 202);
+    const tiles = [
+      ['Счёт', Math.round(this.run.score).toLocaleString('ru-RU')],
+      ['Время', formatTime(s.time)],
+      ['Врагов побеждено', String(this.run.kills)],
       ['Точность', `${accuracy}%`],
-      ['Счёт', formatNumber(this.run.score ?? 0)],
-      ['Лучшая серия', `${s.bestCombo ?? 0}`],
-      ['Перекатов', `${s.rolls}`],
-      ['Уклонений', `${s.dodges}`],
-      ['Возвращений на чекпоинт', `${s.deaths ?? 0}`],
+      ['Лучшая серия', String(s.bestCombo ?? 0)],
+      ['Нанесено урона', formatNumber(s.damageDealt)],
+      ['Получено урона', formatNumber(s.damageTaken)],
+      ['Перекаты', String(s.rolls)],
+      ['Уклонения', String(s.dodges)],
+      ['Возрождения', String(s.deaths ?? 0)],
     ];
-    const cols = 5;
-    const w = PANEL_W / cols;
+    const w = PANEL_W / 5;
+    bg.lineStyle(2, 0xe7d7b6).lineBetween(left + 18, top + 101, left + PANEL_W - 18, top + 101);
     tiles.forEach(([label, value], i) => {
-      const x = viewWidth(this) / 2 - PANEL_W / 2 + w * (i % cols) + w / 2;
-      const y = PANEL_TOP + 24 + Math.floor(i / cols) * 104;
-      const value$ = this.text(x, y, value, 34, '#fff3c4', 0.5).setScale(0.6);
-      this.tweens.add({ targets: value$, scale: 1, duration: 400, delay: i * 50, ease: 'Back.Out' });
-      this.text(x, y + 44, label, 15, '#c8b8c8', 0.5);
+      const x = left + w * (i % 5 + 0.5);
+      const y = top + Math.floor(i / 5) * 101;
+      if (i % 5) bg.lineBetween(x - w / 2, y + 18, x - w / 2, y + 83);
+      const number = this.text(x, y + 12, value, 35, i === 0 ? '#b44a22' : '#123343', 0.5);
+      number.setScale(Math.min(1, (w - 14) / number.width));
+      const caption = this.text(x, y + 60, label, 17, '#385963', 0.5);
+      caption.setScale(Math.min(1, (w - 10) / caption.width));
     });
 
-    const bosses = getSeason(this.run.season).biomes.map((b) => b.boss.name);
-    const times = s.bossTimes.map((t, i) => `${bosses[i] ?? 'Босс'} — ${formatTime(t)}`);
-    this.text(viewWidth(this) / 2, PANEL_TOP + 236, 'Боссы', 18, '#ffd8a0', 0.5);
-    this.text(viewWidth(this) / 2, PANEL_TOP + 264, times.join('   ·   ') || '—', 14, '#e8dccc', 0.5)
-      .setWordWrapWidth(PANEL_W - 40).setAlign('center');
+    const biomes = getSeason(this.run.season).biomes;
+    this.text(cx, top + 214, 'Время боя с боссами', 20, '#ffda80', 0.5);
+    biomes.forEach(({ boss }, i) => {
+      const x = left + w * (i + 0.5);
+      const name = this.text(x, top + 250, boss.name, 16, '#d6e8ed', 0.5);
+      name.setScale(Math.min(1, (w - 10) / name.width));
+      const time = s.bossTimes[i];
+      this.text(x, top + 277, time == null ? '—' : formatTime(time), 25, '#fff3d4', 0.5);
+    });
   }
 
   private drawEnemies(): void {
@@ -224,35 +275,35 @@ export class EndScene extends Phaser.Scene {
       .filter(([kind]) => kind !== 'boss')
       .sort((a, b) => b[1] - a[1]) as [EnemyKind, number][];
     if (kills.length === 0) {
-      this.text(viewWidth(this) / 2, PANEL_TOP + 140, 'Никого не победил — пацифист!', 20, '#e8dccc', 0.5);
+      this.text(viewWidth(this) / 2, this.top + 140, 'Никого не победил — пацифист!', 20, '#e8dccc', 0.5);
       return;
     }
     const max = kills[0][1];
-    const perCol = 7;
+    const perCol = Math.max(7, Math.ceil(kills.length / 2));
     kills.forEach(([kind, count], i) => {
       const col = Math.floor(i / perCol);
       const x = viewWidth(this) / 2 - PANEL_W / 2 + 30 + col * (PANEL_W / 2);
-      const y = PANEL_TOP + 28 + (i % perCol) * 42;
+      const y = this.top + 18 + (i % perCol) * (300 / perCol);
       if (this.textures.exists(kind)) this.keep(this.add.image(x + 16, y + 10, kind).setScale(0.55).setDepth(DEPTH.hud));
       this.text(x + 44, y, ENEMY_NAMES[kind] ?? kind, 16);
-      const barW = 170 * (count / max);
+      const barW = 140 * (count / max);
       const bar = this.keep(this.add.rectangle(x + 190, y + 10, barW, 12, 0xffd23f).setOrigin(0, 0.5).setDepth(DEPTH.hud));
       bar.setScale(0, 1);
       this.tweens.add({ targets: bar, scaleX: 1, duration: 500, delay: i * 40, ease: 'Quad.Out' });
-      this.text(x + 196 + 170, y, `${count}`, 16, '#fff3c4');
+      this.text(x + 365, y, `${count}`, 17, '#fff3c4', 1);
     });
   }
 
   private drawBuild(): void {
     const counts = new Map<string, number>();
     for (const id of this.run.upgrades) counts.set(id, (counts.get(id) ?? 0) + 1);
-    this.text(viewWidth(this) / 2 - PANEL_W / 2 + 30, PANEL_TOP + 18, `Усиления (${this.run.upgrades.length})`, 18, '#ffd8a0');
+    this.text(viewWidth(this) / 2 - PANEL_W / 2 + 30, this.top + 18, `Усиления (${this.run.upgrades.length})`, 18, '#ffd8a0');
     let i = 0;
     for (const u of UPGRADES) {
       const n = counts.get(u.id);
       if (!n) continue;
       const x = viewWidth(this) / 2 - PANEL_W / 2 + 30 + (i % 2) * 190;
-      const y = PANEL_TOP + 52 + Math.floor(i / 2) * 32;
+      const y = this.top + 52 + Math.floor(i / 2) * 32;
       this.keep(this.add.image(x + 13, y + 10, abilityIcon(this, u)).setDisplaySize(26, 26).setDepth(DEPTH.hud));
       const name = this.text(x + 29, y, `${u.title}${n > 1 ? ` ×${n}` : ''}`, 15, `#${u.color.toString(16).padStart(6, '0')}`);
       name.setScale(Math.min(1, 158 / name.width));
@@ -260,11 +311,11 @@ export class EndScene extends Phaser.Scene {
     }
 
     const ax = viewWidth(this) / 2 + 30;
-    this.text(ax, PANEL_TOP + 18, `Абилки (${this.run.abilities.length})`, 18, '#ffd8a0');
+    this.text(ax, this.top + 18, `Способности (${this.run.abilities.length})`, 18, '#ffd8a0');
     this.run.abilities.forEach((id, j) => {
       const a = ABILITIES.find((x) => x.id === id);
       if (!a) return;
-      const y = PANEL_TOP + 50 + j * 69;
+      const y = this.top + 50 + j * 69;
       this.keep(this.add.image(ax + 23, y + 26, abilityIcon(this, a)).setDisplaySize(46, 46).setDepth(DEPTH.hud));
       this.text(ax + 52, y, a.title, 16, `#${a.color.toString(16).padStart(6, '0')}`);
       this.text(ax + 52, y + 22, `${a.trigger} — ${a.desc.charAt(0).toLowerCase()}${a.desc.slice(1)}`, 13, '#e8dccc')
@@ -339,5 +390,5 @@ function formatTime(seconds: number): string {
 }
 
 function formatNumber(n: number): string {
-  return n >= 10000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n)}`;
+  return Math.round(n).toLocaleString('ru-RU');
 }

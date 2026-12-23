@@ -24,12 +24,13 @@ import { TUNING } from './tuning';
 import { isTouchDevice, openTouchEditor, TouchControls } from './touch';
 import { Tutorial } from './tutorial';
 import { BEAM_HALF_THICKNESS, generateLayout, type Arena, type Layout } from './level';
-import { getSeason, planLevel, type EnemyKind, type LevelPlan } from './season';
+import { planLevel, type EnemyKind, type LevelPlan } from './season';
 import { music } from './music';
 import { sfx } from './sfx';
 import {
   DAMAGE_FONT_CHARS,
   biomeKey,
+  characterShadow,
   cliffKey,
   createBiomeTextures,
   createCommonTextures,
@@ -55,7 +56,7 @@ import {
   type AbilityId,
   type RunState,
 } from './upgrades';
-import { RENDER_SCALE, setupView, viewHeight, viewWidth, WORLD_ZOOM } from './view';
+import { CANVAS_SCALE, RENDER_SCALE, setupView, viewHeight, viewWidth, computeWorldZoom } from './view';
 
 type Mode = 'play' | 'choice' | 'exit' | 'dead' | 'pause' | 'ending';
 type KeyName = 'up' | 'down' | 'left' | 'right' | 'up2' | 'down2' | 'left2' | 'right2' | 'fire' | 'roll' | 'crouch' | 'crouch2';
@@ -140,6 +141,9 @@ type HitSource = 'arrow' | 'poison' | 'other';
 
 /** Высота, на которой летят стрелы над землёй. */
 const ARROW_HEIGHT = 14;
+const MOBILE_TRAIL_LIMIT = 48;
+const MOBILE_SPARK_LIMIT = 64;
+const MOBILE_AMBIENT_INTERVAL_FACTOR = 2;
 const ORB_GRAVITY = 700;
 const SHOT_LIFETIME = 6;
 const EXIT_DURATION = 1.4;
@@ -197,7 +201,7 @@ export class GameScene extends Phaser.Scene {
   /** Сенсорное управление (только на телефонах и планшетах): джойстик, рывок, присед, автострельба. */
   private touch: TouchControls | null = null;
   /**
-   * Камера интерфейса — только на телефоне: мир там увеличен (WORLD_ZOOM), а интерфейс
+   * Камера интерфейса — только на телефоне: мир там увеличен, а интерфейс
    * (всё со scrollFactor 0) остаётся в прежнем масштабе, чтобы меню и баннеры помещались на экран.
    */
   private uiCam: Phaser.Cameras.Scene2D.Camera | null = null;
@@ -228,6 +232,9 @@ export class GameScene extends Phaser.Scene {
   private pauseParts: Phaser.GameObjects.GameObject[] | null = null;
   /** Смена суток: текущая фаза, заливка неба и подпись в HUD. */
   private dayPhase: DayPhase = 'day';
+  private shadowAngle = 0;
+  private shadowLength = 1;
+  private shadowAlpha = 1;
   private sky!: Phaser.GameObjects.Rectangle;
   private phaseText!: Phaser.GameObjects.Text;
   /** Враг, который сейчас "думает" — его выстрелы и взрывы получают его силу. */
@@ -316,7 +323,7 @@ export class GameScene extends Phaser.Scene {
     cam.scrollY = this.plan.length - this.worldViewH() + this.cameraDrop();
     cam.fadeIn(450, 20, 10, 30);
     this.uiCam?.fadeIn(450, 20, 10, 30);
-    this.showBanner();
+    if (!this.plan.isTutorial) this.showBanner();
     this.trackLevelStart();
   }
 
@@ -398,13 +405,25 @@ export class GameScene extends Phaser.Scene {
   // Построение уровня
   // ===========================================================================
 
+  private tiledSurface(x: number, y: number, width: number, height: number, key: string): Phaser.GameObjects.TileSprite {
+    if (this.game.renderer.type !== Phaser.CANVAS) return this.add.tileSprite(x, y, width, height, key);
+    // В конструкторе CanvasTexture копирует пустой холст в ImageData. Задаём настоящий
+    // размер после создания, до первой отрисовки, чтобы не копировать всю карту.
+    const sprite = this.add.tileSprite(x, y, 1, 1, key).setSize(width, height);
+    // Phaser 4.2 возвращает холст в пул, но оставляет его временную текстуру в общем кеше.
+    // Снимаем только регистрацию: сам TileSprite продолжает владеть холстом до уничтожения.
+    const { displayTexture } = sprite as unknown as { displayTexture?: Phaser.Textures.CanvasTexture | null };
+    if (displayTexture) this.textures.removeKey(displayTexture.key);
+    return sprite;
+  }
+
   private buildWorld(): void {
     const b = this.plan.biome;
     const L = this.plan.length;
 
     // На телефоне земля продолжается ниже края уровня — туда может заглянуть камера (см. cameraDrop).
     const groundH = L + (isTouchDevice() ? C.TOUCH_WORLD_BOTTOM_PAD : 0);
-    this.add.tileSprite(-C.SIDE_EXTRA, 0, C.GAME_WIDTH + C.SIDE_EXTRA * 2, groundH, biomeKey(b, 'ground'))
+    this.tiledSurface(-C.SIDE_EXTRA, 0, C.GAME_WIDTH + C.SIDE_EXTRA * 2, groundH, biomeKey(b, 'ground'))
       .setOrigin(0).setDepth(C.DEPTH.ground).setTileScale(1 / RENDER_SCALE);
 
     for (const d of this.layout.decals) {
@@ -482,7 +501,14 @@ export class GameScene extends Phaser.Scene {
   private updateDayCycle(initial = false): void {
     const elapsed = this.run.stats.time;
     const night = this.plan.isTutorial ? 0 : nightness(elapsed);
-    this.sky.setFillStyle(skyColor(night), 1);
+    // Один расчёт на всех: на закате и рассвете тени длинные и направлены в разные стороны.
+    const horizon = Math.sin(Math.PI * night);
+    this.shadowAngle = (isDawn(elapsed) ? 1 : -1) * horizon * 1.12;
+    this.shadowLength = 0.34 + 0.64 * horizon - 0.1 * night;
+    this.shadowAlpha = 0.47 - 0.22 * night;
+    const color = skyColor(night);
+    this.sky.setVisible(color !== 0xffffff);
+    if (color !== this.sky.fillColor) this.sky.setFillStyle(color, 1);
     // Ночью туман редеет — светлая дымка в темноте выглядела бы засветом.
     this.fog.setAlpha(C.FOG_ALPHA * (1 - night * 0.6));
 
@@ -533,20 +559,23 @@ export class GameScene extends Phaser.Scene {
     return Phaser.Math.Clamp(this.worldViewH() * (1 - C.TOUCH_CAMERA_ANCHOR) - 130, 0, C.TOUCH_WORLD_BOTTOM_PAD);
   }
 
-  /** Видимая часть мира (на телефоне меньше экрана интерфейса в WORLD_ZOOM раз). */
+  /** Видимая часть мира (на телефоне меньше экрана интерфейса в worldZoom раз). */
   private worldViewW(): number {
-    return viewWidth(this) / WORLD_ZOOM;
+    return viewWidth(this) / this.worldZoom;
   }
 
   private worldViewH(): number {
-    return viewHeight(this) / WORLD_ZOOM;
+    return viewHeight(this) / this.worldZoom;
   }
+
+  private worldZoom = 1;
 
   private setupWorldZoom(): void {
     this.uiCam = null;
-    if (WORLD_ZOOM === 1) return;
-    this.cameras.main.setZoom(RENDER_SCALE * WORLD_ZOOM);
-    this.uiCam = this.cameras.add(0, 0, this.scale.width, this.scale.height, false, 'ui').setOrigin(0, 0).setZoom(RENDER_SCALE);
+    if (!isTouchDevice()) return;
+    this.worldZoom = computeWorldZoom();
+    this.cameras.main.setZoom(CANVAS_SCALE * this.worldZoom);
+    this.uiCam = this.cameras.add(0, 0, this.scale.width, this.scale.height, false, 'ui').setOrigin(0, 0).setZoom(CANVAS_SCALE);
   }
 
   /** Каждый объект рисует одна камера: интерфейс (scrollFactor 0) — камера интерфейса, остальное — мир. */
@@ -573,7 +602,11 @@ export class GameScene extends Phaser.Scene {
 
   /** Окно изменило размер: подгоняем камеру и экранные слои. */
   private onResize(): void {
-    this.uiCam?.setSize(this.scale.width, this.scale.height);
+    if (this.uiCam) {
+      this.worldZoom = computeWorldZoom();
+      this.cameras.main.setZoom(CANVAS_SCALE * this.worldZoom);
+      this.uiCam.setSize(this.scale.width, this.scale.height);
+    }
     this.fitCamera();
     this.fitOverlays();
     if (this.pauseParts) this.drawPause();
@@ -704,7 +737,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private buildArena(arena: Arena): void {
-    this.gate = this.add.tileSprite(C.SIDE_WALL, arena.gateY, C.GAME_WIDTH - C.SIDE_WALL * 2, 76, 'stake')
+    this.gate = this.tiledSurface(C.SIDE_WALL, arena.gateY, C.GAME_WIDTH - C.SIDE_WALL * 2, 76, 'stake')
       .setOrigin(0, 0.85)
       .setTileScale(1 / RENDER_SCALE)
       .setDepth(C.DEPTH.world + arena.gateY);
@@ -769,7 +802,8 @@ export class GameScene extends Phaser.Scene {
     this.add.particles(0, 0, 'soft', {
       x: { min: C.SIDE_WALL, max: C.GAME_WIDTH - C.SIDE_WALL }, y: arena.bottom,
       lifespan: 3500, speedY: { min: -120, max: -50 }, speedX: { min: -20, max: 20 },
-      scale: { start: 0.4, end: 0 }, tint: [0xffb03f, 0xff5a1f], blendMode: 'ADD', frequency: 50,
+      scale: { start: 0.4, end: 0 }, tint: [0xffb03f, 0xff5a1f], blendMode: 'ADD',
+      frequency: 50 * (isTouchDevice() ? MOBILE_AMBIENT_INTERVAL_FACTOR : 1),
     }).setDepth(C.DEPTH.overlay - 6);
   }
 
@@ -787,7 +821,7 @@ export class GameScene extends Phaser.Scene {
       crouch: false, crouchK: 0,
       roll: 0, rollDx: 0, rollDy: -1, rollHits: new Set(),
       aim: -Math.PI / 2, squash: 0, walk: 0, dustTimer: 0,
-      shadow: this.add.image(x, y, 'shadow').setScale(0.55).setDepth(C.DEPTH.shadow),
+      shadow: this.add.image(x, y, characterShadow(this, 'player')).setOrigin(0.5, 0.1).setDepth(C.DEPTH.shadow),
       sprite: this.add.image(x, y, 'player').setOrigin(0.5, 0.9),
       bow: this.add.image(x, y, 'bow').setOrigin(0.25, 0.5),
       orbitAngle: 0, swallows: [],
@@ -815,7 +849,7 @@ export class GameScene extends Phaser.Scene {
       xp: small ? Math.ceil(def.xp / 2) : def.xp,
       flying: def.flying, small,
       sprite: this.add.image(x, y, kind).setOrigin(0.5, 0.72).setScale(baseScale),
-      shadow: this.add.image(x, y, 'shadow').setDepth(C.DEPTH.shadow),
+      shadow: this.add.image(x, y, characterShadow(this, kind)).setOrigin(0.5, 0.28).setDepth(C.DEPTH.shadow),
       baseScale, awake: false, dead: false,
       state: initialState(kind), timer: 0.4 + Math.random() * 1.2, aim: Math.random() * 10, alt: Math.random() < 0.5, bumped: false,
       hop: 0, flash: 0, squash: 0, wobble: Math.random() * 10, slow: 0, poison: 0, poisonTick: 0,
@@ -836,6 +870,7 @@ export class GameScene extends Phaser.Scene {
     e.kind = 'boss';
     e.state = 'idle';
     e.sprite.setTexture(biomeKey(b, 'boss')).setOrigin(0.5, 0.75);
+    e.shadow.setTexture(characterShadow(this, e.sprite.texture.key)).setOrigin(0.5, 0.25);
     e.baseScale = final ? 1 : 0.8;
     e.radius = final ? 68 : 56;
     e.hp = hp;
@@ -901,6 +936,7 @@ export class GameScene extends Phaser.Scene {
       alpha: { start: 0.55, end: 0 }, tint: toColor(b.groundLight), emitting: false,
     }).setDepth(C.DEPTH.shadow + 1);
     this.sparks = this.add.particles(0, 0, 'spark', {
+      maxAliveParticles: isTouchDevice() ? MOBILE_SPARK_LIMIT : 0,
       lifespan: 360, speed: { min: 90, max: 280 }, scale: { start: 0.65, end: 0 },
       rotate: { min: 0, max: 360 }, emitting: false,
     }).setDepth(C.DEPTH.overlay - 10);
@@ -910,6 +946,7 @@ export class GameScene extends Phaser.Scene {
     }).setDepth(C.DEPTH.overlay - 11);
     this.aimLines = this.add.graphics().setDepth(C.DEPTH.overlay - 12);
     this.arrowTrail = this.add.particles(0, 0, 'soft', {
+      maxAliveParticles: isTouchDevice() ? MOBILE_TRAIL_LIMIT : 0,
       lifespan: 160, speed: 0, scale: { start: 0.28, end: 0 }, alpha: { start: 0.55, end: 0 }, emitting: false,
     }).setDepth(C.DEPTH.overlay - 13);
     this.createAmbient();
@@ -927,6 +964,7 @@ export class GameScene extends Phaser.Scene {
       motes: { texture: 'soft', x: { min: 0, max: W }, y: { min: 0, max: H }, lifespan: 4000, speedX: { min: -10, max: 10 }, speedY: { min: -25, max: -5 }, scale: { start: 0.25, end: 0 }, alpha: { start: 0.7, end: 0 }, blendMode: 'ADD', frequency: 140 },
     };
     const { texture, ...config } = configs[b.ambient];
+    if (isTouchDevice() && typeof config.frequency === 'number') config.frequency *= MOBILE_AMBIENT_INTERVAL_FACTOR;
     this.add.particles(0, 0, texture, config).setScrollFactor(0).setDepth(C.DEPTH.overlay - 5);
   }
 
@@ -1477,7 +1515,9 @@ export class GameScene extends Phaser.Scene {
 
     const blink = p.invuln > 0 && p.roll <= 0 && Math.floor(this.time.now / 60) % 2 === 0;
     p.sprite.setAlpha(blink ? 0.45 : 1);
-    p.shadow.setPosition(p.x, p.y).setScale(0.55 + p.crouchK * 0.1, 0.55);
+    p.shadow.setPosition(p.x, p.y + 3).setFlipX(p.sprite.flipX).setRotation(this.shadowAngle)
+      .setDisplaySize(36 * sx, 54 * this.shadowLength * sy)
+      .setAlpha(this.shadowAlpha * (1 - hop / 60));
 
     this.syncBow(dt);
   }
@@ -1748,6 +1788,9 @@ export class GameScene extends Phaser.Scene {
 
   private updateArrows(dt: number): void {
     const cam = this.cameras.main;
+    const bottom = cam.scrollY + this.worldViewH() + 40;
+    const right = cam.scrollX + this.worldViewW();
+    const showTrail = this.game.loop.frame % 2 === 0;
     for (const a of this.arrows) {
       if (a.stuck > 0) {
         a.stuck -= dt;
@@ -1759,7 +1802,7 @@ export class GameScene extends Phaser.Scene {
       a.y += a.vy * dt;
       a.life -= dt;
 
-      const offscreen = a.y < cam.scrollY - 40 || a.y > cam.scrollY + this.worldViewH() + 40 || a.x < 0 || a.x > C.GAME_WIDTH;
+      const offscreen = a.y < cam.scrollY - 40 || a.y > bottom || a.x < 0 || a.x > C.GAME_WIDTH;
       if (offscreen) a.life = 0;
       if (a.life <= 0) continue;
 
@@ -1797,7 +1840,9 @@ export class GameScene extends Phaser.Scene {
       // Первые доли секунды стрела вытянута — так читается скорость; плюс короткий след.
       const fresh = Math.max(0, a.life - (C.ARROW_LIFETIME - C.ARROW_STRETCH_TIME)) / C.ARROW_STRETCH_TIME;
       a.sprite.setPosition(a.x, a.y - ARROW_HEIGHT).setScale(1 + fresh * 0.9, 1 - fresh * 0.2).setDepth(C.DEPTH.world + a.y);
-      if (this.game.loop.frame % 2 === 0) this.arrowTrail.emitParticleAt(a.x, a.y - ARROW_HEIGHT, 1);
+      if (showTrail && a.x >= cam.scrollX && a.x <= right) {
+        this.arrowTrail.emitParticleAt(a.x, a.y - ARROW_HEIGHT, 1);
+      }
       a.shadow.setPosition(a.x, a.y);
     }
     this.arrows = this.arrows.filter((a) => {
@@ -2226,13 +2271,15 @@ export class GameScene extends Phaser.Scene {
     else if (this.strengthOf(e) < 1) e.sprite.setTint(0xb8b0c0).setTintMode(Phaser.TintModes.MULTIPLY);
     else e.sprite.setTint(0xffffff).setTintMode(Phaser.TintModes.MULTIPLY);
 
-    const lift = (e.hop + fly) / 90;
-    e.shadow.setPosition(e.x, e.y).setScale((e.radius * 2.4 / 64) * (1 - lift), (e.radius * 2.4 / 64) * (1 - lift) * 0.9);
+    const lift = Phaser.Math.Clamp((e.hop + fly) / 90, 0, 1);
+    const size = e.radius * 3 * (1 - lift * 0.5);
+    e.shadow.setPosition(e.x, e.y).setRotation(this.shadowAngle)
+      .setDisplaySize(size, size * this.shadowLength).setAlpha(this.shadowAlpha * (1 - lift));
 
-    // Враги далеко за экраном не рисуются (тень крота решает syncMole).
+    // Под землёй и за пределами экрана тени не видны.
     const visible = this.isOnScreen(e.y);
     e.sprite.setVisible(visible);
-    if (e.kind !== 'mole' || !visible) e.shadow.setVisible(visible);
+    e.shadow.setVisible(visible && !isHidden(e));
   }
 
   /** Оглушённый босс покачивается, над головой кружат искры. */
@@ -2256,7 +2303,6 @@ export class GameScene extends Phaser.Scene {
     }
     if (!hidden) return;
     e.sprite.setScale(2.6 + Math.sin(this.time.now / 60) * 0.1, 2.4);
-    e.shadow.setVisible(false);
     if (Math.random() < 0.5) this.dust.emitParticleAt(e.x + Phaser.Math.Between(-30, 30), e.y, 1);
   }
 
@@ -2318,7 +2364,6 @@ export class GameScene extends Phaser.Scene {
       e.sprite.setTexture(key);
       if (!under) this.puff(e.x, e.y, toColor(this.plan.biome.groundDark), 8);
     }
-    e.shadow.setVisible(!under);
     if (under && e.awake && Math.random() < dt * 12) this.dust.emitParticleAt(e.x, e.y, 1);
   }
 
@@ -3144,8 +3189,8 @@ export class GameScene extends Phaser.Scene {
     const p = this.player;
     this.chase?.hideHud();
     this.trackDeath();
+    const previousBest = loadBestScore();
     const record = submitScore(this.run.score);
-    const scoreLine = record ? `Счёт ${Math.round(this.run.score)} — новый рекорд!` : `Счёт ${Math.round(this.run.score)} · рекорд ${loadBestScore()}`;
     // Есть чекпоинт — сразу сохраняем забег с него: даже если закрыть игру, "Продолжить" начнёт оттуда.
     const respawn = respawnFromCheckpoint(this.run);
     if (respawn) saveRun(respawn);
@@ -3159,29 +3204,7 @@ export class GameScene extends Phaser.Scene {
     this.chunks.particleTint = 0xff4f5f;
     this.chunks.explode(20, p.x, p.y - 16);
 
-    this.time.delayedCall(900, () => {
-      const season = getSeason(this.run.season);
-      const where = `${this.plan.biome.name} · уровень ${this.run.level}/${C.LEVELS_PER_SEASON}`;
-      const fresh = () => {
-        clearRun();
-        this.scene.restart({ run: newRun(this.run.season) });
-      };
-      if (!respawn) {
-        this.showPanel('Экспедиция окончена', `${where}\n${scoreLine}`, 'Заново', fresh);
-        return;
-      }
-      const from = planLevel(respawn.season, respawn.level, respawn.seed);
-      this.showPanel(
-        'Ты пал',
-        `${where} · ${scoreLine}\nЧекпоинт: ${from.biome.name}, уровень ${respawn.level} — тот же билд, полное здоровье`,
-        'С чекпоинта',
-        () => {
-          track('checkpoint_respawn', { level: respawn.level, deaths_in_run: respawn.stats.deaths });
-          this.scene.restart({ run: respawn });
-        },
-        { label: 'N — новый забег', key: 'KeyN', onAction: fresh },
-      );
-    });
+    this.time.delayedCall(900, () => this.showResults(record, previousBest, respawn));
   }
 
   // ===========================================================================
@@ -3199,6 +3222,11 @@ export class GameScene extends Phaser.Scene {
    */
   private startEnding(): void {
     this.mode = 'ending';
+    // После боя на телефоне камера могла остаться у края арены.
+    this.tweens.add({
+      targets: this.cameras.main, scrollX: (C.GAME_WIDTH - this.worldViewW()) / 2,
+      scrollY: Math.max(0, 340 - this.worldViewH() / 2), duration: 2200, ease: 'Sine.InOut',
+    });
     this.climbing = false;
     this.trackLevelEnd('cleared');
     this.trackRunEnd('victory');
@@ -3316,7 +3344,8 @@ export class GameScene extends Phaser.Scene {
     const heli = this.heli;
     if (!heli) return;
     const { body, rotor, shadow, ladder } = heli;
-    rotor.setPosition(body.x - 29, body.y - 39).setRotation(rotor.rotation + dt * 32);
+    const hub = body.getLocalTransformMatrix().transformPoint(-29, -39);
+    rotor.setPosition(hub.x, hub.y).setRotation(rotor.rotation + dt * 32);
 
     heli.chop -= dt;
     if (heli.chop <= 0) {
@@ -3377,19 +3406,23 @@ export class GameScene extends Phaser.Scene {
       this.scene.restart({ run: loadRun() ?? newRun(this.run.season) });
     })));
     menu.add(this.pauseButton(124, 103, 164, 'В меню', false, () => this.leavePause(() => this.scene.start('MenuScene'))));
+    let menuH: number;
     if (this.touch) {
-      menu.add(this.pauseButton(0, 177, menuW, 'Настроить управление', false, () => openTouchEditor(this, () => this.touch?.reloadLayout())));
+      const settings = this.pauseButton(0, 177, menuW, 'Настроить управление', false, () => openTouchEditor(this, () => this.touch?.reloadLayout()));
+      menu.add(settings);
+      menuH = settings.y + settings.height / 2;
+    } else {
+      const controls = this.controlsCard().setOrigin(0.5, 0).setY(155);
+      controls.setScale(menuW / controls.width);
+      menu.add(controls);
+      menuH = controls.y + controls.displayHeight;
     }
-    const controls = this.controlsCard().setOrigin(0.5, 0).setY(this.touch ? 229 : 155);
-    controls.setScale(menuW / controls.width);
-    menu.add(controls);
 
-    // Общий заголовок над двумя колонками. На телефоне в портретной ориентации они идут друг под другом.
+    // В узком окне колонки идут друг под другом.
     const stacked = h > w;
     const gap = 30;
     const headerH = 76;
     const heroScale = 0.92;
-    const menuH = controls.y + controls.displayHeight;
     if (stacked) {
       const height = headerH + hero.height * heroScale + gap + menuH;
       const scale = Math.min(1.65, (h - 48) / height);
@@ -3398,33 +3431,34 @@ export class GameScene extends Phaser.Scene {
       hero.setScale(scale * heroScale).setPosition(w / 2, top + headerH * scale);
       menu.setScale(scale).setPosition(w / 2, hero.y + hero.displayHeight + gap * scale);
     } else {
-      const bodyH = Math.min(h - headerH - 40, Math.max(hero.height, menuH), menuH * 1.15);
-      const scale = Math.min(1, (w - gap - 40) / (bodyH * (hero.width / hero.height + menuW / menuH)));
+      const bodyH = Math.min(h - headerH - 40, Math.max(hero.height, menuH), this.touch ? hero.height : menuH * 1.15);
+      const menuScale = this.touch ? Math.min(1.35, bodyH / menuH) : bodyH / menuH;
+      const scale = Math.min(1, (w - gap - 40) / (bodyH * hero.width / hero.height + menuW * menuScale));
       const height = bodyH * scale;
       const top = (h + headerH - height) / 2;
       title.setPosition(w / 2, top - 49);
       hero.setScale(height * heroScale / hero.height);
-      menu.setScale(height / menuH);
+      menu.setScale(menuScale * scale);
       hero.setPosition((w - gap - menuW * menu.scaleX) / 2, top + (height - hero.displayHeight) / 2);
-      menu.setPosition((w + gap + hero.displayWidth) / 2, top);
+      menu.setPosition((w + gap + hero.displayWidth) / 2, top + (height - menuH * menu.scaleY) / 2);
     }
     this.pauseParts = [dim, menu, hero, title].map((part) => part.setScrollFactor(0).setDepth(C.DEPTH.modal + 1));
   }
 
-  /** Статичная памятка рисуется один раз для текущего способа ввода. */
+  /** Памятка для клавиатуры и мыши. */
   private controlsCard(): Img {
-    const key = this.touch ? 'controls-touch' : 'controls-keys';
+    const key = 'controls-keys';
     makeTexture(this, key, 392, 284, (ctx) => {
       const rows = [
-        { action: 'Движение', keys: ['WASD', 'Стрелки'], touch: 'Джойстик', color: '#147f78',
+        { action: 'Движение', keys: ['WASD', 'Стрелки'], color: '#147f78',
           icon: 'M0 -13V13M-13 0H13M-5 -8L0 -13L5 -8M-5 8L0 13L5 8M-8 -5L-13 0L-8 5M8 -5L13 0L8 5' },
-        { action: 'Стрельба', keys: ['ЛКМ', 'Пробел'], touch: 'Автоматически', color: '#c45e27',
+        { action: 'Стрельба', keys: ['ЛКМ', 'Пробел'], color: '#c45e27',
           icon: 'M-6 -14Q11 0 -6 14L-13 0ZM-13 0H14M8 -5L14 0L8 5' },
-        { action: 'Перекат', keys: ['Shift'], touch: 'Нажми «Рывок»', color: '#306fa8',
+        { action: 'Перекат', keys: ['Shift'], color: '#306fa8',
           icon: 'M11 -4A12 12 0 1 0 11 5M11 -12V-3H2M-3 -4L2 0L-3 4' },
-        { action: 'Присед', keys: ['Ctrl', 'C', 'ПКМ'], touch: 'Держи «Присед»', color: '#8054a1',
+        { action: 'Присед', keys: ['Ctrl', 'C', 'ПКМ'], color: '#8054a1',
           icon: 'M-11 13H11M-8 8L3 4L-6 0L-1 -5L7 0H12M6 -9A3 3 0 1 1 6 -9.1Z' },
-        { action: 'Пауза', keys: ['Esc', 'P'], touch: 'II', color: '#2a5365',
+        { action: 'Пауза', keys: ['Esc', 'P'], color: '#2a5365',
           icon: 'M-7 -9H-4V9H-7ZM4 -9H7V9H4Z' },
       ];
       const box = (x: number, y: number, w: number, h: number, r: number, fill: string) => {
@@ -3465,7 +3499,7 @@ export class GameScene extends Phaser.Scene {
         ctx.textAlign = 'center';
         ctx.font = `bold 16px ${C.FONT}`;
         let right = 374;
-        const labels = this.touch ? [row.touch] : row.keys;
+        const labels = row.keys;
         for (let j = labels.length - 1; j >= 0; j--) {
           const label = labels[j];
           const width = Math.max(34, Math.ceil(ctx.measureText(label).width) + 18);
@@ -3639,9 +3673,8 @@ export class GameScene extends Phaser.Scene {
 
   private showBanner(title?: string, subtitle?: string): void {
     const plan = this.plan;
-    const main = title ?? (plan.isTutorial ? 'Обучение' : plan.biome.name);
-    const sub = subtitle ?? (plan.isTutorial ? 'Перед восхождением'
-      : plan.isBoss ? `Уровень ${plan.level} · логово босса`
+    const main = title ?? plan.biome.name;
+    const sub = subtitle ?? (plan.isBoss ? `Уровень ${plan.level} · логово босса`
       : `Уровень ${plan.level} из ${C.LEVELS_PER_SEASON}`);
     const style = { fontFamily: C.FONT, fontStyle: 'bold', stroke: '#1a1020' };
     const big = this.add.text(viewWidth(this) / 2, 190, main, { ...style, fontSize: '54px', color: '#fff6dc', strokeThickness: 8 })
@@ -3656,49 +3689,95 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  /** Панель поверх игры. alt — второе, неприметное действие (своя клавиша и кнопка под основной). */
-  private showPanel(
-    title: string, body: string, action: string, onAction: () => void,
-    alt?: { label: string; key: string; onAction: () => void },
-  ): void {
-    const cx = viewWidth(this) / 2;
-    const cy = viewHeight(this) / 2;
-    const style = { fontFamily: C.FONT, fontStyle: 'bold', stroke: '#1a1020', align: 'center' };
-    const dim = this.add.rectangle(cx, cy, viewWidth(this), viewHeight(this), 0x140a20, 0.7).setScrollFactor(0).setDepth(C.DEPTH.modal).setAlpha(0);
-    const head = this.add.text(cx, cy - 90, title, { ...style, fontSize: '48px', color: '#fff3c4', strokeThickness: 8 })
-      .setOrigin(0.5).setScrollFactor(0).setDepth(C.DEPTH.modal + 1).setScale(0.5);
-    const text = this.add.text(cx, cy - 10, body, { ...style, fontSize: '19px', color: '#e8dccc', strokeThickness: 4, lineSpacing: 8 })
-      .setOrigin(0.5).setScrollFactor(0).setDepth(C.DEPTH.modal + 1).setAlpha(0);
-    const button = this.add.text(cx, cy + 90, action, {
-      ...style, fontSize: '26px', color: '#1a1020', backgroundColor: '#ffd23f', padding: { x: 28, y: 12 },
-    }).setOrigin(0.5).setScrollFactor(0).setDepth(C.DEPTH.modal + 1).setAlpha(0);
+  /** Итоги попытки. Сохранение и подсчёт рекорда выполняются один раз в die(). */
+  private showResults(record: boolean, previousBest: number, respawn: RunState | null): void {
+    const width = 640;
+    const height = respawn ? 468 : 380;
+    const dim = this.add.rectangle(0, 0, 1, 1, 0x061924, 0.82).setScrollFactor(0).setDepth(C.DEPTH.modal);
+    const panel = this.add.container().setScrollFactor(0).setDepth(C.DEPTH.modal + 1);
+    const layout = () => {
+      const w = viewWidth(this);
+      const h = viewHeight(this);
+      const scale = Math.min(1.45, (w - 48) / width, (h - 72) / height, h / 580);
+      dim.setPosition(w / 2, h / 2).setDisplaySize(w, h);
+      panel.setPosition(w / 2, (h - height * scale) / 2).setScale(scale);
+    };
+    layout();
+    this.scale.on(Phaser.Scale.Events.RESIZE, layout);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scale.off(Phaser.Scale.Events.RESIZE, layout));
 
-    this.tweens.add({ targets: dim, alpha: 1, duration: 300 });
-    this.tweens.add({ targets: head, scale: 1, duration: 500, ease: 'Back.Out' });
-    const altButton = alt ? this.add.text(cx, cy + 160, alt.label, {
-      ...style, fontSize: '18px', color: '#e8dccc', strokeThickness: 4,
-    }).setOrigin(0.5).setScrollFactor(0).setDepth(C.DEPTH.modal + 1).setAlpha(0) : null;
+    const bg = this.add.graphics();
+    bg.fillStyle(0x091e2b).fillRoundedRect(-324, -4, 648, height + 12, 26);
+    bg.fillStyle(0x123343).fillRoundedRect(-320, 0, width, height, 22);
+    bg.fillStyle(0xfff3d9).fillRect(-320, 166, width, 105);
+    bg.fillStyle(0xdac99f).fillRect(-1, 185, 2, 67);
+    panel.add(bg);
 
-    this.tweens.add({ targets: [text, button, ...(altButton ? [altButton] : [])], alpha: 1, duration: 300, delay: 300 });
-    this.tweens.add({ targets: button, scale: 1.06, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.InOut', delay: 600 });
+    // Панорама из главного меню. Нижняя часть затемнена для контраста с заголовком.
+    makeTexture(this, 'resultsPeak', width, 166, (ctx) => {
+      ctx.beginPath();
+      ctx.roundRect(0, 0, width, 166, [22, 22, 0, 0]);
+      ctx.clip();
+      const summit = this.textures.get('summit').getSourceImage() as HTMLCanvasElement;
+      ctx.drawImage(summit, 0, 0, 1440, 374, 0, 0, width, 166);
+      const shade = ctx.createLinearGradient(0, 32, 0, 166);
+      shade.addColorStop(0, '#12334300');
+      shade.addColorStop(0.55, '#123343e6');
+      shade.addColorStop(1, '#123343');
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, 0, width, 166);
+    });
+    panel.add(this.add.image(0, 0, 'resultsPeak').setOrigin(0.5, 0));
+    const text = (x: number, y: number, value: string, size: number, color: string) => {
+      const label = this.add.text(x, y, value, { fontFamily: C.FONT, fontStyle: 'bold', fontSize: size + 'px', color }).setOrigin(0.5);
+      label.setScale(Math.min(1, (x === 0 ? 600 : 290) / label.width));
+      panel.add(label);
+    };
+    text(0, 93, respawn ? 'Попытка окончена' : 'Попробуем снова?', 44, '#fff6db');
+    text(0, 140, `${this.plan.biome.name}  ·  Уровень ${this.run.level} из ${C.LEVELS_PER_SEASON}`, 23, '#ffda80');
+    text(-160, 194, record ? 'НОВЫЙ РЕКОРД!' : 'СЧЁТ', 18, record ? '#a64819' : '#41616a');
+    text(-160, 234, Math.round(this.run.score).toLocaleString('ru-RU'), 38, record ? '#a64819' : '#123343');
+    text(160, 194, record ? 'ПРЕЖНИЙ РЕКОРД' : 'РЕКОРД', 18, '#41616a');
+    text(160, 234, previousBest ? previousBest.toLocaleString('ru-RU') : '—', 38, '#123343');
+    if (respawn) {
+      const from = planLevel(respawn.season, respawn.level, respawn.seed);
+      text(0, 304, `Контрольная точка · ${from.biome.name}, уровень ${respawn.level}`, 23, '#ffda80');
+      text(0, 337, 'Полное здоровье и усиления с этой точки', 20, '#e2eff1');
+    }
+    const border = this.add.graphics();
+    border.lineStyle(3, 0xffce60).strokeRoundedRect(-320, 0, width, height, 22);
+    panel.add(border);
 
+    const fresh = () => {
+      clearRun();
+      this.scene.restart({ run: newRun(this.run.season) });
+    };
+    const resume = () => {
+      if (!respawn) return fresh();
+      track('checkpoint_respawn', { level: respawn.level, deaths_in_run: respawn.stats.deaths });
+      this.scene.restart({ run: respawn });
+    };
     let used = false;
     const run = (action: () => void) => {
       if (used) return;
       used = true;
-      this.input.keyboard?.off('keydown', onKey);
       sfx.pick();
       action();
     };
+    const y = height - 57;
+    const primary = this.pauseButton(respawn ? 134 : 0, y, respawn ? 316 : 400, respawn ? 'Продолжить' : 'Новый забег', true, () => run(resume));
+    panel.add(primary);
+    if (respawn) {
+      panel.add(this.pauseButton(-166, y, 252, this.touch ? 'Новый забег' : 'N — новый забег', false, () => run(fresh)));
+    }
+
     const onKey = (event: KeyboardEvent) => {
       if (event.repeat) return;
-      if (alt && event.code === alt.key) run(alt.onAction);
-      else if (['Space', 'Enter', 'KeyR'].includes(event.code)) run(onAction);
+      if (respawn && event.code === 'KeyN') run(fresh);
+      else if (['Space', 'Enter', 'KeyR'].includes(event.code)) run(resume);
     };
-    this.time.delayedCall(900, () => {
-      button.setInteractive({ useHandCursor: true }).on('pointerdown', () => run(onAction));
-      if (alt) altButton?.setInteractive({ useHandCursor: true }).on('pointerdown', () => run(alt.onAction));
-      this.input.keyboard?.on('keydown', onKey);
-    });
+    this.input.keyboard?.on('keydown', onKey);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.input.keyboard?.off('keydown', onKey));
+    this.tweens.add({ targets: [panel, dim], alpha: { from: 0, to: 1 }, duration: 230 });
   }
 }

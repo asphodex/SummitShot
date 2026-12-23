@@ -56,13 +56,6 @@ export class MenuScene extends Phaser.Scene {
       fontFamily: FONT, fontSize: portrait ? '32px' : '21px', fontStyle: 'bold', color: '#ffe6ad', stroke: '#193446', strokeThickness: 5,
     }).setOrigin(0.5).setDepth(DEPTH.hud);
 
-    const best = loadBestScore();
-    if (best > 0) {
-      this.add.text(cx, h * 0.22 + 96 * titleScale, `Рекорд: ${best.toLocaleString('ru-RU')}`, {
-        fontFamily: FONT, fontSize: portrait ? '24px' : '18px', fontStyle: 'bold', color: '#fff3c4', stroke: '#1a1020', strokeThickness: 4,
-      }).setOrigin(0.5).setDepth(DEPTH.hud);
-    }
-
     const spacing = 72 * this.buttonScale;
     let y = h * 0.44;
     if (saved) {
@@ -72,6 +65,13 @@ export class MenuScene extends Phaser.Scene {
     }
     this.button(y, 'Новый забег', () => this.start(newRun(season)), !saved);
     if (touch) this.button(y + spacing, 'Настроить управление', () => openTouchEditor(this, () => undefined), false);
+
+    const best = loadBestScore();
+    if (best > 0) {
+      this.add.text(cx, h * 0.92, `Рекорд: ${best.toLocaleString('ru-RU')}`, {
+        fontFamily: FONT, fontSize: portrait ? '24px' : '18px', fontStyle: 'bold', color: '#fff3c4', stroke: '#1a1020', strokeThickness: 4,
+      }).setOrigin(0.5).setDepth(DEPTH.hud);
+    }
   }
 
   private button(y: number, label: string, onClick: () => void, primary = true): void {
@@ -84,9 +84,6 @@ export class MenuScene extends Phaser.Scene {
     plate.fillStyle(primary ? 0xd78033 : 0x173344).fillRoundedRect(-w / 2, -27, w, 59, 13);
     plate.fillStyle(primary ? 0xffcf60 : 0x285365).fillRoundedRect(-w / 2, -27, w, 53, 13);
     plate.lineStyle(2, primary ? 0xffedac : 0x679092).strokeRoundedRect(-w / 2 + 2, -25, w - 4, 49, 11);
-    for (const x of [24 - w / 2, w / 2 - 24]) {
-      plate.fillStyle(primary ? 0xab6124 : 0xffd675).fillTriangle(x - 4, -6, x + 3, 0, x - 4, 6);
-    }
     const button = this.add.container(viewWidth(this) / 2, y, [plate, text])
       .setSize(w, 60).setScale(this.buttonScale).setDepth(DEPTH.hud).setInteractive({ useHandCursor: true });
     button.on('pointerover', () => {
