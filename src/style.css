@@ -38,3 +38,28 @@ body {
 canvas {
   display: block;
 }
+
+/* Ограничиваем ширину холста на вытянутых экранах при скрытии панелей браузера. */
+#game.touch {
+  max-width: 250vh;
+  max-width: 250dvh;
+  touch-action: none;
+}
+
+#rotate {
+  max-width: 18em;
+  padding: 1.5rem;
+  text-align: center;
+  font-size: 1.35rem;
+  font-weight: bold;
+  color: #ffe6ad;
+}
+
+/* Сохраняем компактный холст, пока игра на паузе после поворота. */
+@media (orientation: portrait) {
+  #game.touch {
+    position: absolute;
+    height: 66vw;
+    visibility: hidden;
+  }
+}

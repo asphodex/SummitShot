@@ -150,6 +150,7 @@ export class TouchControls {
   private rollQueued = false;
   private rollFlash = 0;
   private active = true;
+  private dirty = true;
 
   constructor(private scene: Phaser.Scene, private onPause: () => void) {
     const depth = DEPTH.hud + 5;
@@ -158,11 +159,16 @@ export class TouchControls {
     this.pauseLabel = makeLabel(scene, 'II', depth + 1);
 
     const input = scene.input;
+    const reset = () => this.resetInput();
+    scene.scale.on(Phaser.Scale.Events.RESIZE, reset);
+    scene.game.events.on(Phaser.Core.Events.PAUSE, reset);
     input.on(Phaser.Input.Events.POINTER_DOWN, this.onDown, this);
     input.on(Phaser.Input.Events.POINTER_MOVE, this.onMove, this);
     input.on(Phaser.Input.Events.POINTER_UP, this.onUp, this);
     input.on(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.onUp, this);
     scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      scene.scale.off(Phaser.Scale.Events.RESIZE, reset);
+      scene.game.events.off(Phaser.Core.Events.PAUSE, reset);
       input.off(Phaser.Input.Events.POINTER_DOWN, this.onDown, this);
       input.off(Phaser.Input.Events.POINTER_MOVE, this.onMove, this);
       input.off(Phaser.Input.Events.POINTER_UP, this.onUp, this);
@@ -174,22 +180,27 @@ export class TouchControls {
   setActive(on: boolean): void {
     if (on === this.active) return;
     this.active = on;
-    if (!on) {
-      this.stickPointer = -1;
-      this.stickX = 0;
-      this.stickY = 0;
-      this.crouchPointer = -1;
-      this.rollQueued = false;
-    }
+    if (!on) this.resetInput();
     this.g.setVisible(on);
     this.labels.roll.setVisible(on);
     this.labels.crouch.setVisible(on);
     this.pauseLabel.setVisible(on);
   }
 
+  private resetInput(): void {
+    this.stickPointer = -1;
+    this.stickX = 0;
+    this.stickY = 0;
+    this.crouchPointer = -1;
+    this.rollQueued = false;
+    this.rollFlash = 0;
+    this.dirty = true;
+  }
+
   /** Перечитать раскладку после настройки. */
   reloadLayout(): void {
     this.layout = loadLayout();
+    this.dirty = true;
   }
 
   /** Направление движения: длина 0..1 (чем дальше ручка, тем быстрее). */
@@ -213,7 +224,12 @@ export class TouchControls {
 
   update(dt: number): void {
     if (!this.active) return;
-    this.rollFlash = Math.max(0, this.rollFlash - dt);
+    if (this.rollFlash > 0) {
+      this.rollFlash = Math.max(0, this.rollFlash - dt);
+      if (this.rollFlash === 0) this.dirty = true;
+    }
+    if (!this.dirty) return;
+    this.dirty = false;
     const g = this.g;
     g.clear();
     const stick = this.layout.joystick;
@@ -233,10 +249,10 @@ export class TouchControls {
     this.pauseLabel.setPosition(pause.x, pause.y).setScale(labelScale(this.scene, 1.3));
   }
 
-  /** Справа под уровнем и фазой суток — сверху по центру имя и полоса босса. */
+  /** Справа под счётом и серией — сверху по центру имя и полоса босса. */
   private pausePos(): { x: number; y: number } {
     const r = this.pauseRadius();
-    return { x: viewWidth(this.scene) - r - 14, y: 84 + r };
+    return { x: viewWidth(this.scene) - r - 14, y: 150 + r };
   }
 
   private pauseRadius(): number {
@@ -245,6 +261,7 @@ export class TouchControls {
 
   private onDown(pointer: Phaser.Input.Pointer): void {
     if (!this.active) return;
+    this.dirty = true;
     sfx.unlock();
     const { x, y } = pointerPos(pointer);
     const pause = this.pausePos();
@@ -274,11 +291,13 @@ export class TouchControls {
 
   private onMove(pointer: Phaser.Input.Pointer): void {
     if (pointer.id !== this.stickPointer) return;
+    this.dirty = true;
     const { x, y } = pointerPos(pointer);
     this.setStick(x, y);
   }
 
   private onUp(pointer: Phaser.Input.Pointer): void {
+    this.dirty = true;
     if (pointer.id === this.stickPointer) {
       this.stickPointer = -1;
       this.stickX = 0;

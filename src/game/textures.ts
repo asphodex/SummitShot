@@ -258,8 +258,6 @@ function drawLookout(ctx: Ctx, rng: Phaser.Math.RandomDataGenerator): void {
     poly(ctx, [[x - 12, y + 16], [x - 8, y - h], [x + 1, y], [x + 15, y - h * 0.8], [x + 7, y + 16]], i % 3 ? '#14343b' : '#245459');
     if (i % 6 === 0) ellipse(ctx, x - 8, y - h, 3, 3, '#ffc268');
   }
-  ctx.fillStyle = '#102c39';
-  ctx.fillRect(0, 664, 1440, 56);
 }
 
 // --- Общие текстуры ---------------------------------------------------------------

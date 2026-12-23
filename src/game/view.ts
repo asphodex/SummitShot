@@ -20,24 +20,18 @@ export function isTouchDevice(): boolean {
  * Во сколько раз мир крупнее интерфейса. На ПК — 1; на телефоне экран маленький,
  * и без зума поле 960x640 выглядит мелким (см. WORLD_ZOOM_REF_SIDE).
  */
-export const WORLD_ZOOM = computeWorldZoom();
-
-function shortScreenSide(): number {
-  return Math.min(window.screen.width, window.screen.height);
-}
-
-function computeWorldZoom(): number {
+export function computeWorldZoom(): number {
   if (!isTouchDevice()) return 1;
-  // Окно браузера на телефоне бывает меньше экрана (панели браузера) — берём меньшее.
-  const side = Math.min(shortScreenSide(), window.innerWidth, window.innerHeight);
+  const side = Math.min(window.innerWidth, window.innerHeight);
   const zoom = WORLD_ZOOM_REF_SIDE / side;
   return Phaser.Math.Clamp(Math.round(zoom * 20) / 20, 1, MAX_WORLD_ZOOM);
 }
 
 function computeRenderScale(): number {
-  // Берём короткую сторону экрана, а не окна: при переходе в полноэкранный режим картинка тоже будет чёткой,
-  // а на телефоне масштаб не зависит от поворота.
-  const screenPx = Math.max(shortScreenSide(), window.innerHeight) * (window.devicePixelRatio || 1);
+  // EXPAND уже даёт минимум 960 × 640. На телефоне не умножаем холст и текстуры на DPR.
+  if (isTouchDevice()) return 1;
+  const shortSide = Math.min(window.screen.width, window.screen.height);
+  const screenPx = Math.max(shortSide, window.innerHeight) * (window.devicePixelRatio || 1);
   const raw = screenPx / GAME_HEIGHT;
   // Шаг 0.25 — чтобы не получать странные дробные масштабы.
   return Phaser.Math.Clamp(Math.round(raw * 4) / 4, 1, MAX_RENDER_SCALE);

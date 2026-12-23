@@ -10,6 +10,9 @@ const GOLD = 0xffce60;
 const HP_BAR_W = 210;
 const STAMINA_BAR_SCALE = 1.4;
 const STAMINA_BAR_MAX_W = 330;
+const ABILITY_ICON_SIZE = 32;
+const ABILITY_ICON_STEP = ABILITY_ICON_SIZE + 4;
+const ABILITIES_PER_ROW = Math.floor((BAR_X + HP_BAR_W) / ABILITY_ICON_STEP);
 
 export interface HudInfo {
   run: RunState;
@@ -164,8 +167,10 @@ export class Hud {
     run.abilities.forEach((id, i) => {
       const ability = ABILITIES.find((a) => a.id === id);
       if (!ability) return;
-      const icon = this.scene.add.image(i * 42, 0, abilityIcon(this.scene, ability));
-      this.abilityIcons.add(icon.setOrigin(0).setDisplaySize(39, 39));
+      const x = (i % ABILITIES_PER_ROW) * ABILITY_ICON_STEP;
+      const y = Math.floor(i / ABILITIES_PER_ROW) * ABILITY_ICON_STEP;
+      const icon = this.scene.add.image(x, y, abilityIcon(this.scene, ability));
+      this.abilityIcons.add(icon.setOrigin(0).setDisplaySize(ABILITY_ICON_SIZE, ABILITY_ICON_SIZE));
     });
   }
 

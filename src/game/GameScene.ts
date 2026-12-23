@@ -55,7 +55,7 @@ import {
   type AbilityId,
   type RunState,
 } from './upgrades';
-import { RENDER_SCALE, setupView, viewHeight, viewWidth, WORLD_ZOOM } from './view';
+import { RENDER_SCALE, setupView, viewHeight, viewWidth, computeWorldZoom } from './view';
 
 type Mode = 'play' | 'choice' | 'exit' | 'dead' | 'pause' | 'ending';
 type KeyName = 'up' | 'down' | 'left' | 'right' | 'up2' | 'down2' | 'left2' | 'right2' | 'fire' | 'roll' | 'crouch' | 'crouch2';
@@ -197,7 +197,7 @@ export class GameScene extends Phaser.Scene {
   /** Сенсорное управление (только на телефонах и планшетах): джойстик, рывок, присед, автострельба. */
   private touch: TouchControls | null = null;
   /**
-   * Камера интерфейса — только на телефоне: мир там увеличен (WORLD_ZOOM), а интерфейс
+   * Камера интерфейса — только на телефоне: мир там увеличен, а интерфейс
    * (всё со scrollFactor 0) остаётся в прежнем масштабе, чтобы меню и баннеры помещались на экран.
    */
   private uiCam: Phaser.Cameras.Scene2D.Camera | null = null;
@@ -533,19 +533,22 @@ export class GameScene extends Phaser.Scene {
     return Phaser.Math.Clamp(this.worldViewH() * (1 - C.TOUCH_CAMERA_ANCHOR) - 130, 0, C.TOUCH_WORLD_BOTTOM_PAD);
   }
 
-  /** Видимая часть мира (на телефоне меньше экрана интерфейса в WORLD_ZOOM раз). */
+  /** Видимая часть мира (на телефоне меньше экрана интерфейса в worldZoom раз). */
   private worldViewW(): number {
-    return viewWidth(this) / WORLD_ZOOM;
+    return viewWidth(this) / this.worldZoom;
   }
 
   private worldViewH(): number {
-    return viewHeight(this) / WORLD_ZOOM;
+    return viewHeight(this) / this.worldZoom;
   }
+
+  private worldZoom = 1;
 
   private setupWorldZoom(): void {
     this.uiCam = null;
-    if (WORLD_ZOOM === 1) return;
-    this.cameras.main.setZoom(RENDER_SCALE * WORLD_ZOOM);
+    if (!isTouchDevice()) return;
+    this.worldZoom = computeWorldZoom();
+    this.cameras.main.setZoom(RENDER_SCALE * this.worldZoom);
     this.uiCam = this.cameras.add(0, 0, this.scale.width, this.scale.height, false, 'ui').setOrigin(0, 0).setZoom(RENDER_SCALE);
   }
 
@@ -573,7 +576,11 @@ export class GameScene extends Phaser.Scene {
 
   /** Окно изменило размер: подгоняем камеру и экранные слои. */
   private onResize(): void {
-    this.uiCam?.setSize(this.scale.width, this.scale.height);
+    if (this.uiCam) {
+      this.worldZoom = computeWorldZoom();
+      this.cameras.main.setZoom(RENDER_SCALE * this.worldZoom);
+      this.uiCam.setSize(this.scale.width, this.scale.height);
+    }
     this.fitCamera();
     this.fitOverlays();
     if (this.pauseParts) this.drawPause();
