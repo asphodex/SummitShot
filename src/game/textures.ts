@@ -262,6 +262,27 @@ function drawLookout(ctx: Ctx, rng: Phaser.Math.RandomDataGenerator): void {
 
 // --- Общие текстуры ---------------------------------------------------------------
 
+/** Один перевёрнутый силуэт на вид персонажа, с плавным ослаблением к краю. */
+export function characterShadow(scene: Phaser.Scene, spriteKey: string): string {
+  const key = 'shadow-' + spriteKey;
+  make(scene, key, 64, 64, (ctx) => {
+    const source = scene.textures.get(spriteKey).getSourceImage() as HTMLCanvasElement;
+    ctx.save();
+    ctx.translate(0, 64);
+    ctx.scale(1, -1);
+    ctx.drawImage(source, 0, 0, 64, 64);
+    ctx.restore();
+    ctx.globalCompositeOperation = 'source-in';
+    const fade = ctx.createLinearGradient(0, 0, 0, 64);
+    fade.addColorStop(0, '#15132b');
+    fade.addColorStop(1, '#15132b80');
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.globalCompositeOperation = 'source-over';
+  });
+  return key;
+}
+
 export function createCommonTextures(scene: Phaser.Scene): void {
   make(scene, 'shadow', 64, 32, (ctx) => {
     const g = ctx.createRadialGradient(32, 16, 2, 32, 16, 32);

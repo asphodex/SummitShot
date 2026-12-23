@@ -216,7 +216,7 @@ export const UPGRADES: Choice<UpgradeId>[] = [
     apply: (r) => { r.ring = true; },
   },
   {
-    id: 'orbit', trigger: 'Автоматически', title: 'Стрелы-ласточки', color: 0xffe07f,
+    id: 'orbit', trigger: 'Автоматически', title: 'Автострела', color: 0xffe07f,
     desc: 'Новая стрела ищет врагов, а в покое сбивает снаряды',
     canTake: (r) => r.orbit < MAX_ORBIT,
     apply: (r) => { r.orbit += 1; },
@@ -234,7 +234,7 @@ export const UPGRADES: Choice<UpgradeId>[] = [
     apply: (r) => { r.thorns += 1; },
   },
   {
-    id: 'crit', trigger: 'При попадании', title: 'Меткость', color: 0xff9fd0,
+    id: 'crit', trigger: 'При попадании', title: 'Шанс крита', color: 0xff9fd0,
     desc: '+10% к шансу нанести двойной урон',
     canTake: (r) => r.critChance < 0.5,
     apply: (r) => { r.critChance += 0.1; },
@@ -252,13 +252,13 @@ export const UPGRADES: Choice<UpgradeId>[] = [
     apply: (r) => { r.magnetMul = MAGNET_MUL; },
   },
   {
-    id: 'speed', trigger: 'Постоянно', title: 'Быстрые ноги', color: 0x5fd0ff,
+    id: 'speed', trigger: 'Постоянно', title: 'Скорость бега', color: 0x5fd0ff,
     desc: '+12% к скорости бега',
     canTake: (r) => r.speedMul < 1.6,
     apply: (r) => { r.speedMul += 0.12; },
   },
   {
-    id: 'health', trigger: 'Сразу', title: 'Крепкое сердце', color: 0xff4f5f,
+    id: 'health', trigger: 'Сразу', title: 'Здоровье', color: 0xff4f5f,
     desc: '+25 к запасу здоровья и лечение на 40 HP',
     canTake: () => true,
     apply: (r) => { r.maxHp += 25; r.hp = Math.min(r.maxHp, r.hp + 40); },
@@ -270,13 +270,13 @@ export const UPGRADES: Choice<UpgradeId>[] = [
     apply: (r) => { r.maxStamina += 25; },
   },
   {
-    id: 'damage', trigger: 'При попадании', title: 'Острые наконечники', color: 0xd0a0ff,
+    id: 'damage', trigger: 'При попадании', title: 'Урон стрел', color: 0xd0a0ff,
     desc: '+20% к урону стрел',
     canTake: () => true,
     apply: (r) => { r.damageMul += 0.2; },
   },
   {
-    id: 'firerate', trigger: 'При стрельбе', title: 'Тугая тетива', color: 0x7fe0b0,
+    id: 'firerate', trigger: 'При стрельбе', title: 'Скорострельность', color: 0x7fe0b0,
     desc: '+15% к скорости стрельбы',
     canTake: (r) => r.fireRateMul < 2.2,
     apply: (r) => { r.fireRateMul += 0.15; },
@@ -296,8 +296,8 @@ function ability(id: AbilityId, trigger: string, title: string, desc: string, co
 export const ABILITIES: Choice<AbilityId>[] = [
   ability('frostRoll', 'В начале переката', 'Ледяной перекат', `Замедляешь врагов вокруг на ${decimal(FROST_SLOW_TIME)} с`, 0x6fdcff),
   ability('shockRoll', 'Во время переката', 'Таран', 'Наносишь урон всем, кого заденешь', 0xffb04f),
-  ability('echoRoll', 'После переката', 'Эхо-залп', `Выпускаешь ${RING_ARROWS} стрел во все стороны`, 0xff7fbf),
-  ability('lightRoll', 'При перекате', 'Лёгкий шаг', `Тратишь на ${Math.round((1 - LIGHT_ROLL_COST_MUL) * 100)}% меньше выносливости`, 0xc8f04f),
+  ability('echoRoll', 'После переката', 'Залп после переката', `Выпускаешь ${RING_ARROWS} стрел во все стороны`, 0xff7fbf),
+  ability('lightRoll', 'При перекате', 'Экономия выносливости', `Тратишь на ${Math.round((1 - LIGHT_ROLL_COST_MUL) * 100)}% меньше выносливости`, 0xc8f04f),
   ability('pierce', 'При попадании', 'Пробивание', 'Стрела пробивает первого врага и летит дальше', 0xd8e2ea),
   ability('ricochet', 'При попадании', 'Рикошет', 'Стрела отскакивает к другому врагу', 0x7fb8ff),
   ability('poison', 'При нанесении урона', 'Яд', `Враг получает урон от яда ещё ${POISON_TIME} с`, 0x8fe05f),
@@ -306,8 +306,8 @@ export const ABILITIES: Choice<AbilityId>[] = [
   ability('lightning', `Каждые ${decimal(LIGHTNING_INTERVAL)} с`, 'Молния', 'Молния бьёт ближайшего врага в зоне досягаемости', 0xffe465),
   ability('explosive', 'При убийстве', 'Разрывные стрелы', 'Обычный враг взрывается и ранит соседей', 0xff8a3f),
   ability('frostArrows', 'При попадании', 'Ледяные стрелы', `Стрела замедляет врага на ${decimal(FROST_ARROW_SLOW_TIME)} с`, 0x98f3ff),
-  ability('secondWind', 'Раз за уровень', 'Второе дыхание', `Переживаешь смертельный удар с ${Math.round(SECOND_WIND_HEAL * 100)}% здоровья`, 0xffd0a0),
-  ability('adrenaline', 'За убийство', 'Адреналин', `Восстанавливаешь ${ADRENALINE_STAMINA} ед. выносливости`, 0xe8ff7f),
+  ability('secondWind', 'Раз за уровень', 'Второй шанс', `Переживаешь смертельный удар с ${Math.round(SECOND_WIND_HEAL * 100)}% здоровья`, 0xffd0a0),
+  ability('adrenaline', 'За убийство', 'Возврат выносливости', `Восстанавливаешь ${ADRENALINE_STAMINA} ед. выносливости`, 0xe8ff7f),
 ];
 
 export function rollChoices<T extends string>(pool: Choice<T>[], run: RunState, count = 3): Choice<T>[] {

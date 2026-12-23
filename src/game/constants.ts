@@ -408,10 +408,8 @@ export const TUTORIAL_SHOT_INTERVAL = 1.3;
 export const TUTORIAL_SHOT_SPEED = 230;
 /** Сколько перекатов нужно сделать после первого выстрела мишени. */
 export const TUTORIAL_ROLLS = 3;
-/** Блок "Задание" слева, под полосками здоровья и выносливости. */
-export const TUTORIAL_TASK_X = 16;
-export const TUTORIAL_TASK_Y = 64;
-export const TUTORIAL_TASK_WIDTH = 260;
+/** Ширина плашки цели до перемещения под здоровье. */
+export const TUTORIAL_TASK_WIDTH = 410;
 export const GAME_TITLE = 'SUMMIT SHOT';
 
 // --- Сенсорное управление (телефоны и планшеты) ------------------------------------

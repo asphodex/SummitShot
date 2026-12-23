@@ -14,12 +14,13 @@ import {
   TOUCH_SIZE_MIN,
   TOUCH_SIZE_STEP,
 } from './constants';
+import { makeTexture } from './textures';
 import { sfx } from './sfx';
 import { RENDER_SCALE, viewHeight, viewWidth } from './view';
 
 /**
  * Сенсорное управление для телефонов и планшетов:
- * джойстик (ходьба), кнопки "Рывок" и "Присед", кнопка паузы. Стрельба — автоматическая.
+ * джойстик (ходьба), кнопки "Перекат" и "Присед", кнопка паузы. Стрельба — автоматическая.
  * Расположение и размер джойстика и кнопок игрок настраивает сам (openTouchEditor).
  */
 
@@ -30,7 +31,7 @@ interface ElementLayout { x: number; y: number; size: number }
 type TouchLayout = Record<TouchElementId, ElementLayout>;
 
 const IDS: TouchElementId[] = ['joystick', 'roll', 'crouch'];
-const LABELS: Record<TouchElementId, string> = { joystick: 'Джойстик', roll: 'Рывок', crouch: 'Присед' };
+const LABELS: Record<TouchElementId, string> = { joystick: 'Джойстик', roll: 'Перекат', crouch: 'Присед' };
 
 /** По умолчанию: джойстик внизу по центру, кнопки — под правым большим пальцем. */
 const DEFAULT_LAYOUT: TouchLayout = {
@@ -117,6 +118,48 @@ function makeLabel(scene: Phaser.Scene, text: string, depth: number): Phaser.Gam
   }).setOrigin(0.5).setScrollFactor(0).setDepth(depth);
 }
 
+type Action = 'roll' | 'crouch';
+
+/** Одинаковые пиктограммы на кнопках, в редакторе и в подсказках. */
+export function actionIcon(scene: Phaser.Scene, action: Action): string {
+  const key = 'touch-' + action;
+  makeTexture(scene, key, 96, 96, (ctx) => {
+    const roll = action === 'roll';
+    const arrow = new Path2D(roll
+      ? 'M15 61 A35 35 0 1 1 81 60 M69 49 L81 60 L91 45'
+      : 'M25 10 V35 M12 23 L25 36 L38 23');
+    const pose = new Path2D(roll
+      ? 'M41 34 Q20 48 36 70 L56 57 L66 72 M34 43 L48 50'
+      : 'M54 38 L29 56 L56 61 L44 81 H62 M29 56 L20 79 H32 M50 42 L63 55 H82');
+    const head = new Path2D();
+    head.arc(roll ? 61 : 69, roll ? 35 : 23, 10, 0, Math.PI * 2);
+    ctx.lineJoin = ctx.lineCap = 'round';
+    for (const outline of [true, false]) {
+      ctx.strokeStyle = outline ? '#102535' : '#ffcf58';
+      ctx.lineWidth = outline ? 14 : 8;
+      ctx.stroke(arrow);
+      ctx.strokeStyle = ctx.fillStyle = outline ? '#102535' : '#fff9df';
+      ctx.lineWidth = outline ? 16 : 10;
+      ctx.stroke(pose);
+      if (outline) {
+        ctx.lineWidth = 6;
+        ctx.stroke(head);
+      }
+      ctx.fill(head);
+    }
+  });
+  return key;
+}
+
+function makeActionButton(scene: Phaser.Scene, id: Action, depth: number): Phaser.GameObjects.Image {
+  return scene.add.image(0, 0, actionIcon(scene, id)).setScrollFactor(0).setDepth(depth);
+}
+
+function placeIcon(icon: Phaser.GameObjects.Image, x: number, y: number, radius: number): void {
+  const size = radius * 1.35;
+  icon.setPosition(x, y).setDisplaySize(size, size);
+}
+
 /** Рисует элемент управления; knob — смещение ручки джойстика (-1..1). */
 function drawElement(
   scene: Phaser.Scene,
@@ -141,7 +184,7 @@ function drawElement(
 export class TouchControls {
   private layout = loadLayout();
   private g: Phaser.GameObjects.Graphics;
-  private labels: Record<'roll' | 'crouch', Phaser.GameObjects.Text>;
+  private icons: Record<Action, Phaser.GameObjects.Image>;
   private pauseLabel: Phaser.GameObjects.Text;
   private stickPointer = -1;
   private stickX = 0;
@@ -155,7 +198,7 @@ export class TouchControls {
   constructor(private scene: Phaser.Scene, private onPause: () => void) {
     const depth = DEPTH.hud + 5;
     this.g = scene.add.graphics().setScrollFactor(0).setDepth(depth);
-    this.labels = { roll: makeLabel(scene, 'Рывок', depth + 1), crouch: makeLabel(scene, 'Присед', depth + 1) };
+    this.icons = { roll: makeActionButton(scene, 'roll', depth + 1), crouch: makeActionButton(scene, 'crouch', depth + 1) };
     this.pauseLabel = makeLabel(scene, 'II', depth + 1);
 
     const input = scene.input;
@@ -182,8 +225,8 @@ export class TouchControls {
     this.active = on;
     if (!on) this.resetInput();
     this.g.setVisible(on);
-    this.labels.roll.setVisible(on);
-    this.labels.crouch.setVisible(on);
+    this.icons.roll.setVisible(on);
+    this.icons.crouch.setVisible(on);
     this.pauseLabel.setVisible(on);
   }
 
@@ -215,7 +258,7 @@ export class TouchControls {
     return this.crouchPointer !== -1;
   }
 
-  /** Было ли нажатие "Рывка" с прошлого кадра. */
+  /** Было ли нажатие "Переката" с прошлого кадра. */
   consumeRoll(): boolean {
     const queued = this.rollQueued;
     this.rollQueued = false;
@@ -240,7 +283,7 @@ export class TouchControls {
       const p = screenPos(this.scene, e);
       const pressed = id === 'roll' ? this.rollFlash > 0 : this.crouching;
       drawElement(this.scene, g, id, p.x, p.y, e.size, { pressed });
-      this.labels[id].setPosition(p.x, p.y).setScale(labelScale(this.scene, e.size));
+      placeIcon(this.icons[id], p.x, p.y, radiusOf(this.scene, id, e.size));
     }
     const pause = this.pausePos();
     const pr = this.pauseRadius();
@@ -353,7 +396,8 @@ export function openTouchEditor(scene: Phaser.Scene, onClose: () => void): void 
   }).setOrigin(0.5));
   const sizeText = fixed(scene.add.text(cx, 176, '', { ...style, fontSize: '16px', color: '#ffd8a0', strokeThickness: 3 }).setOrigin(0.5));
   const g = fixed(scene.add.graphics());
-  const labels = IDS.map((id) => fixed(makeLabel(scene, LABELS[id], depth)));
+  const joystickLabel = fixed(makeLabel(scene, LABELS.joystick, depth));
+  const icons = { roll: fixed(makeActionButton(scene, 'roll', depth)), crouch: fixed(makeActionButton(scene, 'crouch', depth)) };
 
   const buttons: Phaser.GameObjects.Text[] = [];
   const button = (x: number, label: string, primary: boolean, onClick: () => void) => {
@@ -370,12 +414,16 @@ export function openTouchEditor(scene: Phaser.Scene, onClose: () => void): void 
 
   const redraw = () => {
     g.clear();
-    IDS.forEach((id, i) => {
+    IDS.forEach((id) => {
       const e = layout[id];
       const p = screenPos(scene, e);
       drawElement(scene, g, id, p.x, p.y, e.size, { selected: id === selected });
-      const labelY = id === 'joystick' ? p.y + radiusOf(scene, id, e.size) + 10 * cssUnit(scene) : p.y;
-      labels[i].setPosition(p.x, labelY).setScale(labelScale(scene, e.size));
+      const radius = radiusOf(scene, id, e.size);
+      if (id === 'joystick') {
+        joystickLabel.setPosition(p.x, p.y + radius + 10 * cssUnit(scene)).setScale(labelScale(scene, e.size));
+      } else {
+        placeIcon(icons[id], p.x, p.y, radius);
+      }
     });
     sizeText.setText(`${LABELS[selected]} · размер ${Math.round(layout[selected].size * 100)}%`);
   };
