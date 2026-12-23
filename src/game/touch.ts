@@ -16,7 +16,7 @@ import {
 } from './constants';
 import { makeTexture } from './textures';
 import { sfx } from './sfx';
-import { RENDER_SCALE, viewHeight, viewWidth } from './view';
+import { CANVAS_SCALE, viewHeight, viewWidth } from './view';
 
 /**
  * Сенсорное управление для телефонов и планшетов:
@@ -107,9 +107,9 @@ function screenPos(scene: Phaser.Scene, e: ElementLayout): { x: number; y: numbe
   return { x: e.x * viewWidth(scene), y: e.y * viewHeight(scene) };
 }
 
-/** Палец в логических координатах экрана (камера увеличена в RENDER_SCALE раз). */
+/** Палец в логических координатах экрана (камера увеличена в CANVAS_SCALE раз). */
 function pointerPos(p: Phaser.Input.Pointer): { x: number; y: number } {
-  return { x: p.x / RENDER_SCALE, y: p.y / RENDER_SCALE };
+  return { x: p.x / CANVAS_SCALE, y: p.y / CANVAS_SCALE };
 }
 
 function makeLabel(scene: Phaser.Scene, text: string, depth: number): Phaser.GameObjects.Text {

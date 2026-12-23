@@ -3,15 +3,15 @@ import { GAME_HEIGHT, GAME_WIDTH } from './constants';
 import { GameScene } from './GameScene';
 import { MenuScene } from './MenuScene';
 import { EndScene } from './EndScene';
-import { RENDER_SCALE } from './view';
+import { CANVAS_SCALE } from './view';
 
 export function createGame(parent: string): Phaser.Game {
   const config: Phaser.Types.Core.GameConfig = {
     type: Phaser.AUTO,
     parent,
-    // Холст детальнее логического поля — картинка чёткая на больших экранах.
-    width: GAME_WIDTH * RENDER_SCALE,
-    height: GAME_HEIGHT * RENDER_SCALE,
+    // Разрешение холста меняется независимо от размера игрового поля.
+    width: GAME_WIDTH * CANVAS_SCALE,
+    height: GAME_HEIGHT * CANVAS_SCALE,
     backgroundColor: '#1a1020',
     // На ноутбуках с двумя видеокартами просим браузер взять мощную.
     render: { powerPreference: 'high-performance' },

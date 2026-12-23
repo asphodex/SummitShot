@@ -1,14 +1,20 @@
 import Phaser from 'phaser';
-import { GAME_HEIGHT, MAX_RENDER_SCALE, MAX_WORLD_ZOOM, WORLD_ZOOM_REF_SIDE } from './constants';
+import { GAME_HEIGHT, GAME_WIDTH, MAX_RENDER_SCALE, MAX_WORLD_ZOOM, WORLD_ZOOM_REF_SIDE } from './constants';
 
 /**
- * Чёткая картинка на больших экранах.
- *
- * Вся игра живёт в "логических" координатах (поле 960x640), но холст рисуется
- * в RENDER_SCALE раз детальнее: камера увеличивает мир, текстуры рисуются
- * в повышенном разрешении (см. textures.ts), текст — тоже.
+ * Детализация текстур и текста относительно логического поля 960 × 640.
+ * На ПК в том же масштабе рисуем и холст, на телефоне он может быть меньше.
  */
 export const RENDER_SCALE = computeRenderScale();
+
+// На телефоне сокращаем площадь отрисовки до 64%, сохраняя исходные текстуры.
+// Не опускаемся ниже размера экрана в CSS-пикселях, если базовое поле это позволяет.
+const MOBILE_CANVAS_SCALE = 0.8;
+const shortSide = Math.min(window.innerWidth, window.innerHeight);
+const longSide = Math.max(window.innerWidth, window.innerHeight);
+export const CANVAS_SCALE = isTouchDevice()
+  ? Phaser.Math.Clamp(Math.min(shortSide / GAME_HEIGHT, longSide / GAME_WIDTH), MOBILE_CANVAS_SCALE, 1)
+  : RENDER_SCALE;
 
 /** Телефон или планшет (основной ввод — палец). Для проверки на ПК: адрес с ?touch. */
 export function isTouchDevice(): boolean {
@@ -28,7 +34,7 @@ export function computeWorldZoom(): number {
 }
 
 function computeRenderScale(): number {
-  // EXPAND уже даёт минимум 960 × 640. На телефоне не умножаем холст и текстуры на DPR.
+  // На телефоне не умножаем текстуры на DPR.
   if (isTouchDevice()) return 1;
   const shortSide = Math.min(window.screen.width, window.screen.height);
   const screenPx = Math.max(shortSide, window.innerHeight) * (window.devicePixelRatio || 1);
@@ -39,12 +45,12 @@ function computeRenderScale(): number {
 
 /** Ширина видимой области в логических координатах. */
 export function viewWidth(scene: Phaser.Scene): number {
-  return scene.scale.width / RENDER_SCALE;
+  return scene.scale.width / CANVAS_SCALE;
 }
 
 /** Высота видимой области в логических координатах. */
 export function viewHeight(scene: Phaser.Scene): number {
-  return scene.scale.height / RENDER_SCALE;
+  return scene.scale.height / CANVAS_SCALE;
 }
 
 /**
@@ -52,7 +58,7 @@ export function viewHeight(scene: Phaser.Scene): number {
  * камера показывает мир в логических координатах, а весь текст рендерится чётко.
  */
 export function setupView(scene: Phaser.Scene): void {
-  scene.cameras.main.setOrigin(0, 0).setZoom(RENDER_SCALE);
+  scene.cameras.main.setOrigin(0, 0).setZoom(CANVAS_SCALE);
   const sharpen = (obj: Phaser.GameObjects.GameObject) => {
     if (obj instanceof Phaser.GameObjects.Text) obj.setResolution(RENDER_SCALE);
   };

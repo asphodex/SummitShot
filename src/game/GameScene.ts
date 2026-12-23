@@ -56,7 +56,7 @@ import {
   type AbilityId,
   type RunState,
 } from './upgrades';
-import { RENDER_SCALE, setupView, viewHeight, viewWidth, computeWorldZoom } from './view';
+import { CANVAS_SCALE, RENDER_SCALE, setupView, viewHeight, viewWidth, computeWorldZoom } from './view';
 
 type Mode = 'play' | 'choice' | 'exit' | 'dead' | 'pause' | 'ending';
 type KeyName = 'up' | 'down' | 'left' | 'right' | 'up2' | 'down2' | 'left2' | 'right2' | 'fire' | 'roll' | 'crouch' | 'crouch2';
@@ -141,6 +141,9 @@ type HitSource = 'arrow' | 'poison' | 'other';
 
 /** Высота, на которой летят стрелы над землёй. */
 const ARROW_HEIGHT = 14;
+const MOBILE_TRAIL_LIMIT = 48;
+const MOBILE_SPARK_LIMIT = 64;
+const MOBILE_AMBIENT_INTERVAL_FACTOR = 2;
 const ORB_GRAVITY = 700;
 const SHOT_LIFETIME = 6;
 const EXIT_DURATION = 1.4;
@@ -402,13 +405,25 @@ export class GameScene extends Phaser.Scene {
   // Построение уровня
   // ===========================================================================
 
+  private tiledSurface(x: number, y: number, width: number, height: number, key: string): Phaser.GameObjects.TileSprite {
+    if (this.game.renderer.type !== Phaser.CANVAS) return this.add.tileSprite(x, y, width, height, key);
+    // В конструкторе CanvasTexture копирует пустой холст в ImageData. Задаём настоящий
+    // размер после создания, до первой отрисовки, чтобы не копировать всю карту.
+    const sprite = this.add.tileSprite(x, y, 1, 1, key).setSize(width, height);
+    // Phaser 4.2 возвращает холст в пул, но оставляет его временную текстуру в общем кеше.
+    // Снимаем только регистрацию: сам TileSprite продолжает владеть холстом до уничтожения.
+    const { displayTexture } = sprite as unknown as { displayTexture?: Phaser.Textures.CanvasTexture | null };
+    if (displayTexture) this.textures.removeKey(displayTexture.key);
+    return sprite;
+  }
+
   private buildWorld(): void {
     const b = this.plan.biome;
     const L = this.plan.length;
 
     // На телефоне земля продолжается ниже края уровня — туда может заглянуть камера (см. cameraDrop).
     const groundH = L + (isTouchDevice() ? C.TOUCH_WORLD_BOTTOM_PAD : 0);
-    this.add.tileSprite(-C.SIDE_EXTRA, 0, C.GAME_WIDTH + C.SIDE_EXTRA * 2, groundH, biomeKey(b, 'ground'))
+    this.tiledSurface(-C.SIDE_EXTRA, 0, C.GAME_WIDTH + C.SIDE_EXTRA * 2, groundH, biomeKey(b, 'ground'))
       .setOrigin(0).setDepth(C.DEPTH.ground).setTileScale(1 / RENDER_SCALE);
 
     for (const d of this.layout.decals) {
@@ -491,7 +506,9 @@ export class GameScene extends Phaser.Scene {
     this.shadowAngle = (isDawn(elapsed) ? 1 : -1) * horizon * 1.12;
     this.shadowLength = 0.34 + 0.64 * horizon - 0.1 * night;
     this.shadowAlpha = 0.47 - 0.22 * night;
-    this.sky.setFillStyle(skyColor(night), 1);
+    const color = skyColor(night);
+    this.sky.setVisible(color !== 0xffffff);
+    if (color !== this.sky.fillColor) this.sky.setFillStyle(color, 1);
     // Ночью туман редеет — светлая дымка в темноте выглядела бы засветом.
     this.fog.setAlpha(C.FOG_ALPHA * (1 - night * 0.6));
 
@@ -557,8 +574,8 @@ export class GameScene extends Phaser.Scene {
     this.uiCam = null;
     if (!isTouchDevice()) return;
     this.worldZoom = computeWorldZoom();
-    this.cameras.main.setZoom(RENDER_SCALE * this.worldZoom);
-    this.uiCam = this.cameras.add(0, 0, this.scale.width, this.scale.height, false, 'ui').setOrigin(0, 0).setZoom(RENDER_SCALE);
+    this.cameras.main.setZoom(CANVAS_SCALE * this.worldZoom);
+    this.uiCam = this.cameras.add(0, 0, this.scale.width, this.scale.height, false, 'ui').setOrigin(0, 0).setZoom(CANVAS_SCALE);
   }
 
   /** Каждый объект рисует одна камера: интерфейс (scrollFactor 0) — камера интерфейса, остальное — мир. */
@@ -587,7 +604,7 @@ export class GameScene extends Phaser.Scene {
   private onResize(): void {
     if (this.uiCam) {
       this.worldZoom = computeWorldZoom();
-      this.cameras.main.setZoom(RENDER_SCALE * this.worldZoom);
+      this.cameras.main.setZoom(CANVAS_SCALE * this.worldZoom);
       this.uiCam.setSize(this.scale.width, this.scale.height);
     }
     this.fitCamera();
@@ -720,7 +737,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private buildArena(arena: Arena): void {
-    this.gate = this.add.tileSprite(C.SIDE_WALL, arena.gateY, C.GAME_WIDTH - C.SIDE_WALL * 2, 76, 'stake')
+    this.gate = this.tiledSurface(C.SIDE_WALL, arena.gateY, C.GAME_WIDTH - C.SIDE_WALL * 2, 76, 'stake')
       .setOrigin(0, 0.85)
       .setTileScale(1 / RENDER_SCALE)
       .setDepth(C.DEPTH.world + arena.gateY);
@@ -785,7 +802,8 @@ export class GameScene extends Phaser.Scene {
     this.add.particles(0, 0, 'soft', {
       x: { min: C.SIDE_WALL, max: C.GAME_WIDTH - C.SIDE_WALL }, y: arena.bottom,
       lifespan: 3500, speedY: { min: -120, max: -50 }, speedX: { min: -20, max: 20 },
-      scale: { start: 0.4, end: 0 }, tint: [0xffb03f, 0xff5a1f], blendMode: 'ADD', frequency: 50,
+      scale: { start: 0.4, end: 0 }, tint: [0xffb03f, 0xff5a1f], blendMode: 'ADD',
+      frequency: 50 * (isTouchDevice() ? MOBILE_AMBIENT_INTERVAL_FACTOR : 1),
     }).setDepth(C.DEPTH.overlay - 6);
   }
 
@@ -918,6 +936,7 @@ export class GameScene extends Phaser.Scene {
       alpha: { start: 0.55, end: 0 }, tint: toColor(b.groundLight), emitting: false,
     }).setDepth(C.DEPTH.shadow + 1);
     this.sparks = this.add.particles(0, 0, 'spark', {
+      maxAliveParticles: isTouchDevice() ? MOBILE_SPARK_LIMIT : 0,
       lifespan: 360, speed: { min: 90, max: 280 }, scale: { start: 0.65, end: 0 },
       rotate: { min: 0, max: 360 }, emitting: false,
     }).setDepth(C.DEPTH.overlay - 10);
@@ -927,6 +946,7 @@ export class GameScene extends Phaser.Scene {
     }).setDepth(C.DEPTH.overlay - 11);
     this.aimLines = this.add.graphics().setDepth(C.DEPTH.overlay - 12);
     this.arrowTrail = this.add.particles(0, 0, 'soft', {
+      maxAliveParticles: isTouchDevice() ? MOBILE_TRAIL_LIMIT : 0,
       lifespan: 160, speed: 0, scale: { start: 0.28, end: 0 }, alpha: { start: 0.55, end: 0 }, emitting: false,
     }).setDepth(C.DEPTH.overlay - 13);
     this.createAmbient();
@@ -944,6 +964,7 @@ export class GameScene extends Phaser.Scene {
       motes: { texture: 'soft', x: { min: 0, max: W }, y: { min: 0, max: H }, lifespan: 4000, speedX: { min: -10, max: 10 }, speedY: { min: -25, max: -5 }, scale: { start: 0.25, end: 0 }, alpha: { start: 0.7, end: 0 }, blendMode: 'ADD', frequency: 140 },
     };
     const { texture, ...config } = configs[b.ambient];
+    if (isTouchDevice() && typeof config.frequency === 'number') config.frequency *= MOBILE_AMBIENT_INTERVAL_FACTOR;
     this.add.particles(0, 0, texture, config).setScrollFactor(0).setDepth(C.DEPTH.overlay - 5);
   }
 
@@ -1767,6 +1788,9 @@ export class GameScene extends Phaser.Scene {
 
   private updateArrows(dt: number): void {
     const cam = this.cameras.main;
+    const bottom = cam.scrollY + this.worldViewH() + 40;
+    const right = cam.scrollX + this.worldViewW();
+    const showTrail = this.game.loop.frame % 2 === 0;
     for (const a of this.arrows) {
       if (a.stuck > 0) {
         a.stuck -= dt;
@@ -1778,7 +1802,7 @@ export class GameScene extends Phaser.Scene {
       a.y += a.vy * dt;
       a.life -= dt;
 
-      const offscreen = a.y < cam.scrollY - 40 || a.y > cam.scrollY + this.worldViewH() + 40 || a.x < 0 || a.x > C.GAME_WIDTH;
+      const offscreen = a.y < cam.scrollY - 40 || a.y > bottom || a.x < 0 || a.x > C.GAME_WIDTH;
       if (offscreen) a.life = 0;
       if (a.life <= 0) continue;
 
@@ -1816,7 +1840,9 @@ export class GameScene extends Phaser.Scene {
       // Первые доли секунды стрела вытянута — так читается скорость; плюс короткий след.
       const fresh = Math.max(0, a.life - (C.ARROW_LIFETIME - C.ARROW_STRETCH_TIME)) / C.ARROW_STRETCH_TIME;
       a.sprite.setPosition(a.x, a.y - ARROW_HEIGHT).setScale(1 + fresh * 0.9, 1 - fresh * 0.2).setDepth(C.DEPTH.world + a.y);
-      if (this.game.loop.frame % 2 === 0) this.arrowTrail.emitParticleAt(a.x, a.y - ARROW_HEIGHT, 1);
+      if (showTrail && a.x >= cam.scrollX && a.x <= right) {
+        this.arrowTrail.emitParticleAt(a.x, a.y - ARROW_HEIGHT, 1);
+      }
       a.shadow.setPosition(a.x, a.y);
     }
     this.arrows = this.arrows.filter((a) => {
